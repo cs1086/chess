@@ -1,420 +1,267 @@
-import type { MahjongTile, MahjongPlayer, MahjongSuit } from '../types';
+import type { MahjongPlayer, MahjongScoreItem, MahjongScoring, MahjongSuit, MahjongTile } from '../types';
+import { DRAGON_NAMES, FLOWER_NAMES, WIND_NAMES, flowerSeat, getWinningKinds, isNumberTile } from './mahjongLogic';
 
-// --- Scoring Result Types ---
-export interface FanItem {
-    name: string;       // 台數名稱
-    fan: number;        // 台數
-    description: string; // 說明
+/*
+ * 台灣十六張麻將算台。台數表依維基教科書「臺灣麻將」與常見台數對照表整理，
+ * 各地有差異的地方取最常見的算法（遊戲裡的「規則說明」也列出這張表）。
+ *
+ * 付錢：每一家付「底 + 台數 × 每台」。自摸三家都付，放槍只有放槍的人付。
+ * 莊家台（莊家 1 台、連 N 拉 N 再加 2N 台）只算在莊家贏或莊家付的那幾筆。
+ */
+
+export const BASE_POINTS = 100;   // 底
+export const POINTS_PER_FAN = 20; // 每台
+
+export type FanItem = MahjongScoreItem;
+export type ScoringResult = MahjongScoring;
+
+export interface ScoringContext {
+    /** 胡牌的人：hand 是「胡的那張以外」的暗牌，melds 是副露，flowers 是花牌 */
+    player: MahjongPlayer;
+    winningTile: MahjongTile;
+    isZimo: boolean;
+    /** 海底撈月（摸最後一張自摸）／河底撈魚（胡最後一張打出的牌） */
+    isLastTile: boolean;
+    /** 槓上開花：槓牌或補花後補進來的牌自摸 */
+    isKongDraw: boolean;
+    /** 搶槓：胡別人加槓的那張牌 */
+    isRobKong?: boolean;
+    /** 天胡（莊家起手胡）、地胡（閒家第一次摸牌自摸）、人胡（閒家第一輪胡別人打的牌） */
+    heavenly?: 'tian' | 'di' | 'ren' | null;
+    prevailingWind: number;
+    seatWind: number;
+    isDealer: boolean;
+    lianZhuangCount: number;
 }
 
-export interface ScoringResult {
-    totalFan: number;
-    items: FanItem[];
-    basePoints: number;  // 底分
-    totalPoints: number; // 總分
-}
-
-// --- Internal Helpers ---
-
-
-/** Check if a tile is a number suit (wan/tong/tiao) */
-function isNumberSuit(suit: MahjongSuit): boolean {
-    return suit === 'wan' || suit === 'tong' || suit === 'tiao';
-}
-
-
-/** Check if a tile is an honor (wind or dragon) */
-function isHonor(suit: MahjongSuit): boolean {
-    return suit === 'wind' || suit === 'dragon';
-}
-
-
-/** Get all unique tile identifiers in a set */
-function tileKey(suit: MahjongSuit, value: number): string {
-    return `${suit}-${value}`;
-}
-
-// --- Decompose hand into sets + pair ---
-// Returns ALL valid decompositions so scoring can pick the best one
+type Kind = { suit: MahjongSuit; value: number };
 
 interface Decomposition {
-    pair: { suit: MahjongSuit; value: number };
-    sets: Array<{
-        type: 'pong' | 'chow';
-        suit: MahjongSuit;
-        value: number; // for pong: tile value, for chow: start value
-    }>;
+    pair: Kind;
+    sets: Array<{ type: 'pong' | 'chow'; suit: MahjongSuit; value: number }>;
 }
 
-function decomposeHand(tiles: MahjongTile[]): Decomposition[] {
+/** 暗牌（含胡的那張）所有「一對眼 + 幾組面子」的拆法 */
+function decomposeHand(tiles: Kind[]): Decomposition[] {
     const results: Decomposition[] = [];
-
-    // Try each possible pair
     const tried = new Set<string>();
-    for (let i = 0; i < tiles.length - 1; i++) {
-        for (let j = i + 1; j < tiles.length; j++) {
-            if (tiles[i].suit === tiles[j].suit && tiles[i].value === tiles[j].value) {
-                const key = tileKey(tiles[i].suit, tiles[i].value);
-                if (tried.has(key)) continue;
-                tried.add(key);
-
-                // Remove pair and try to form sets with remaining
-                const remaining = [...tiles];
-                remaining.splice(j, 1); // remove j first (larger index)
-                remaining.splice(i, 1);
-
-                const sets: Decomposition['sets'] = [];
-                if (trySets(remaining, sets)) {
-                    results.push({
-                        pair: { suit: tiles[i].suit, value: tiles[i].value },
-                        sets: [...sets]
-                    });
-                }
-            }
+    for (let i = 0; i < tiles.length; i++) {
+        const key = `${tiles[i].suit}-${tiles[i].value}`;
+        if (tried.has(key)) continue;
+        const j = tiles.findIndex((t, idx) => idx > i && t.suit === tiles[i].suit && t.value === tiles[i].value);
+        if (j < 0) continue;
+        tried.add(key);
+        const remaining = tiles.filter((_, idx) => idx !== i && idx !== j);
+        for (const sets of allSetArrangements(remaining)) {
+            results.push({ pair: { suit: tiles[i].suit, value: tiles[i].value }, sets });
         }
     }
-
     return results;
 }
 
-function trySets(tiles: MahjongTile[], sets: Decomposition['sets']): boolean {
-    if (tiles.length === 0) return true;
-
-    // Sort for consistency
-    const sorted = [...tiles].sort((a, b) => {
-        if (a.suit !== b.suit) return a.suit.localeCompare(b.suit);
-        return a.value - b.value;
-    });
-
+/** 把牌拆成刻子和順子的所有方法（例如 111222333 可以是三組刻子，也可以是三組順子） */
+function allSetArrangements(tiles: Kind[]): Decomposition['sets'][] {
+    if (tiles.length === 0) return [[]];
+    const order: Record<string, number> = { wan: 0, tong: 1, tiao: 2, wind: 3, dragon: 4 };
+    const sorted = [...tiles].sort((a, b) => (order[a.suit] - order[b.suit]) || (a.value - b.value));
     const first = sorted[0];
+    const results: Decomposition['sets'][] = [];
 
-    // Try pong (triplet)
-    const sameCount = sorted.filter(t => t.suit === first.suit && t.value === first.value).length;
-    if (sameCount >= 3) {
-        let removed = 0;
-        const remaining = sorted.filter(t => {
-            if (removed < 3 && t.suit === first.suit && t.value === first.value) {
-                removed++;
-                return false;
-            }
-            return true;
-        });
-        sets.push({ type: 'pong', suit: first.suit, value: first.value });
-        if (trySets(remaining, sets)) return true;
-        sets.pop();
+    const removeKinds = (kinds: Kind[]) => {
+        const rest = [...sorted];
+        for (const k of kinds) {
+            const idx = rest.findIndex(t => t.suit === k.suit && t.value === k.value);
+            if (idx < 0) return null;
+            rest.splice(idx, 1);
+        }
+        return rest;
+    };
+
+    const pongRest = removeKinds([first, first, first]);
+    if (pongRest) {
+        for (const rest of allSetArrangements(pongRest)) results.push([{ type: 'pong', suit: first.suit, value: first.value }, ...rest]);
     }
-
-    // Try chow (sequence) - only for number suits
-    if (isNumberSuit(first.suit)) {
-        const v = first.value;
-        const secondIdx = sorted.findIndex(t => t.suit === first.suit && t.value === v + 1);
-        const thirdIdx = sorted.findIndex(t => t.suit === first.suit && t.value === v + 2);
-
-        if (secondIdx !== -1 && thirdIdx !== -1) {
-            const remaining = [...sorted];
-            const indices = [0, secondIdx, thirdIdx].sort((a, b) => b - a);
-            indices.forEach(i => remaining.splice(i, 1));
-
-            sets.push({ type: 'chow', suit: first.suit, value: v });
-            if (trySets(remaining, sets)) return true;
-            sets.pop();
+    if (isNumberTile(first)) {
+        const chowRest = removeKinds([first, { suit: first.suit, value: first.value + 1 }, { suit: first.suit, value: first.value + 2 }]);
+        if (chowRest) {
+            for (const rest of allSetArrangements(chowRest)) results.push([{ type: 'chow', suit: first.suit, value: first.value }, ...rest]);
         }
     }
-
-    return false;
+    return results;
 }
 
-// --- Main Scoring Function ---
-
-export interface ScoringContext {
-    player: MahjongPlayer;
-    winningTile: MahjongTile;
-    isZimo: boolean;            // 自摸
-    isLastTile: boolean;        // 海底撈月 (last tile from wall)
-    isKongDraw: boolean;        // 槓上開花 (won from replacement draw after kong)
-    prevailingWind: number;     // 圈風 (0=East, 1=South, 2=West, 3=North)
-    seatWind: number;           // 門風 (player's wind seat)
-    isDealer: boolean;          // 是否為莊家
-    lianZhuangCount: number;    // 連莊次數
+interface SetInfo {
+    type: 'pong' | 'kong' | 'chow';
+    suit: MahjongSuit;
+    value: number; // 刻子、槓：那張牌；順子：最小的那張
+    concealed: boolean;
 }
 
+function dealerItem(lianZhuangCount: number): FanItem {
+    const lian = lianZhuangCount || 0;
+    return lian > 0
+        ? { name: `莊家 連${lian}拉${lian}`, fan: 1 + lian * 2, description: `莊家 1 台，連${lian}拉${lian} 再加 ${lian * 2} 台` }
+        : { name: '莊家', fan: 1, description: '做莊的人胡牌或放槍都多算 1 台' };
+}
+
+function toResult(items: FanItem[]): ScoringResult {
+    const totalFan = items.reduce((sum, item) => sum + item.fan, 0);
+    return {
+        totalFan,
+        items,
+        basePoints: BASE_POINTS,
+        pointsPerFan: POINTS_PER_FAN,
+        totalPoints: BASE_POINTS + totalFan * POINTS_PER_FAN,
+    };
+}
+
+/** 一副胡牌（標準的五組面子加一對眼）算台：所有拆法裡取台數最高的 */
 export function calculateScore(ctx: ScoringContext): ScoringResult {
-    const { player, winningTile, isZimo, isLastTile, isKongDraw, prevailingWind, seatWind, isDealer, lianZhuangCount } = ctx;
+    const { player, winningTile, isZimo, isLastTile, isKongDraw, isRobKong, heavenly, prevailingWind, seatWind, isDealer, lianZhuangCount } = ctx;
+    const hand = player.hand || [];
+    const melds = player.melds || [];
+    const flowers = player.flowers || [];
 
-    const hand = [...(player.hand || [])];
-    const melds = [...(player.melds || [])];
-    const fullHand = [...hand, winningTile]; // complete hand for decomposition
+    // 天胡沒有「聽牌」可言，不算獨聽
+    const singleWait = heavenly !== 'tian' && getWinningKinds(hand).length === 1;
+    const menqing = melds.every(m => m.concealed);
+    const quanQiu = melds.length === 5 && melds.every(m => !m.concealed) && !isZimo;
 
-    // Are there any exposed melds? (門清 = no exposed melds)
-    const isMenqing = melds.length === 0;
+    const meldSets: SetInfo[] = melds.filter(m => m.tiles.length > 0).map(m => ({
+        type: m.type,
+        suit: m.tiles[0].suit,
+        value: m.type === 'chow' ? Math.min(...m.tiles.map(t => t.value)) : m.tiles[0].value,
+        concealed: !!m.concealed,
+    }));
 
-    // Decompose the concealed hand
-    const decompositions = decomposeHand(fullHand);
-
-    // Combine with declared melds for scoring
-    // We'll score each decomposition and pick the highest
-
-    let bestScore = 0;
-    let bestItems: FanItem[] = [];
-
-    for (const decomp of decompositions) {
-        const currentItems: FanItem[] = [];
-
-        // Build complete set list: declared melds + concealed sets
-        const allSets: Array<{
-            type: 'pong' | 'kong' | 'chow';
-            suit: MahjongSuit;
-            value: number;
-            isConcealed: boolean;
-        }> = [];
-
-        // Add declared melds
-        for (const meld of melds) {
-            if (meld.tiles.length > 0) {
-                const t = meld.tiles[0];
-                allSets.push({
-                    type: meld.type === 'kong' ? 'kong' : meld.type === 'pong' ? 'pong' : 'chow',
-                    suit: t.suit,
-                    value: meld.type === 'chow' ? Math.min(...meld.tiles.map((x: MahjongTile) => x.value)) : t.value,
-                    isConcealed: false
-                });
-            }
+    // 花牌的台跟怎麼拆牌無關
+    const flowerItems: FanItem[] = [];
+    for (const f of [...flowers].sort((a, b) => a.value - b.value)) {
+        if (flowerSeat(f) === seatWind) {
+            flowerItems.push({ name: `正花 ${FLOWER_NAMES[f.value - 1]}`, fan: 1, description: `${FLOWER_NAMES[f.value - 1]}是${WIND_NAMES[seatWind]}位的花` });
         }
+    }
+    if ([1, 2, 3, 4].every(v => flowers.some(f => f.value === v))) flowerItems.push({ name: '花槓 春夏秋冬', fan: 2, description: '集齊四季四張花' });
+    if ([5, 6, 7, 8].every(v => flowers.some(f => f.value === v))) flowerItems.push({ name: '花槓 梅蘭菊竹', fan: 2, description: '集齊四君子四張花' });
 
-        // Add concealed sets from decomposition
-        for (const s of decomp.sets) {
-            allSets.push({
-                type: s.type === 'pong' ? 'pong' : 'chow',
-                suit: s.suit,
-                value: s.value,
-                isConcealed: true
-            });
-        }
+    let best: FanItem[] | null = null;
+    let bestFan = -1;
 
+    for (const decomp of decomposeHand([...hand, winningTile])) {
+        const items: FanItem[] = [];
+        const add = (name: string, fan: number, description: string) => items.push({ name, fan, description });
+
+        const sets: SetInfo[] = [...meldSets, ...decomp.sets.map(s => ({ ...s, concealed: true }))];
         const pair = decomp.pair;
 
-        // Collect all tiles for suit analysis
-        const allTiles: { suit: MahjongSuit; value: number }[] = [];
-        allTiles.push(pair, pair); // pair counts as 2
-        for (const s of allSets) {
-            if (s.type === 'chow') {
-                allTiles.push({ suit: s.suit, value: s.value });
-                allTiles.push({ suit: s.suit, value: s.value + 1 });
-                allTiles.push({ suit: s.suit, value: s.value + 2 });
+        // 放槍湊成的刻子不算暗刻（胡的那張可以看成眼或順子的一部分時除外）
+        if (!isZimo) {
+            const wt = winningTile;
+            const inPair = pair.suit === wt.suit && pair.value === wt.value;
+            const inChow = decomp.sets.some(s => s.type === 'chow' && s.suit === wt.suit && wt.value >= s.value && wt.value <= s.value + 2);
+            if (!inPair && !inChow) {
+                const idx = sets.findIndex(s => s.concealed && s.type === 'pong' && s.suit === wt.suit && s.value === wt.value);
+                if (idx >= 0) sets[idx] = { ...sets[idx], concealed: false };
+            }
+        }
+
+        // ---- 天胡、地胡、人胡、門清、自摸 ----
+        if (heavenly === 'tian') add('天胡', 24, '莊家起手的牌就胡了');
+        else if (heavenly === 'di') add('地胡', 16, '閒家第一次摸牌就自摸');
+        else if (heavenly === 'ren') add('人胡', 8, '閒家還沒摸過牌就胡別人打的牌');
+
+        if (heavenly !== 'tian' && heavenly !== 'di') {
+            if (menqing && isZimo) {
+                add('門清自摸', 3, '沒有吃碰明槓又自摸（門清一摸三）');
             } else {
-                const count = s.type === 'kong' ? 4 : 3;
-                for (let i = 0; i < count; i++) {
-                    allTiles.push({ suit: s.suit, value: s.value });
-                }
+                if (menqing && heavenly !== 'ren') add('門清', 1, '沒有吃、碰、明槓（暗槓不影響）');
+                if (isZimo) add('自摸', 1, '自己摸到胡的那張');
             }
         }
 
-        const pongSets = allSets.filter(s => s.type === 'pong' || s.type === 'kong');
-        const chowSets = allSets.filter(s => s.type === 'chow');
-        const concealedPongs = allSets.filter(s => (s.type === 'pong' || s.type === 'kong') && s.isConcealed);
+        // ---- 全求人、獨聽、平胡 ----
+        if (quanQiu) add('全求人', 2, '五組都是吃碰明槓，單吊胡別人打的牌');
+        else if (singleWait) add('獨聽', 1, '只聽一種牌（邊張、中洞、單吊）');
 
-        // --- 1. 自摸 (1台) ---
-        if (isZimo) {
-            currentItems.push({ name: '自摸', fan: 1, description: '自己摸到胡牌' });
+        // 平胡口訣：無花、無字、無刻、先有眼、聽雙頭、非自摸。
+        // 胡的那張要補成手裡的順子，而且是兩面聽（不是邊張、中洞，也不是拿來湊眼）
+        const allChows = sets.every(s => s.type === 'chow');
+        const noHonors = pair.suit !== 'wind' && pair.suit !== 'dragon' && sets.every(s => s.suit !== 'wind' && s.suit !== 'dragon');
+        const wt = winningTile;
+        const twoSided = decomp.sets.some(s => s.type === 'chow' && s.suit === wt.suit
+            && ((wt.value === s.value && s.value <= 6) || (wt.value === s.value + 2 && s.value >= 2)));
+        if (allChows && noHonors && flowers.length === 0 && twoSided && !singleWait && !isZimo) {
+            add('平胡', 2, '無花、無字、全是順子、眼先有、胡的那張是兩面聽、胡別人打的牌');
         }
 
-        // --- 2. 門清 (1台) ---
-        if (isMenqing) {
-            currentItems.push({ name: '門清', fan: 1, description: '沒有吃碰槓，全部暗牌' });
+        // ---- 三元牌 ----
+        const triplets = sets.filter(s => s.type !== 'chow');
+        const dragonPongs = [1, 2, 3].filter(v => triplets.some(s => s.suit === 'dragon' && s.value === v));
+        if (dragonPongs.length === 3) {
+            add('大三元', 8, '中、發、白三組刻子');
+        } else if (dragonPongs.length === 2 && pair.suit === 'dragon') {
+            add('小三元', 4, '中、發、白兩組刻子加一對眼');
+        } else {
+            for (const v of dragonPongs) add(`三元牌 ${DRAGON_NAMES[v - 1]}`, 1, `${DRAGON_NAMES[v - 1]}的刻子`);
         }
 
-        // --- 3. 門清自摸 (額外1台) ---
-        if (isMenqing && isZimo) {
-            currentItems.push({ name: '門清自摸', fan: 1, description: '門清且自摸，額外加台' });
+        // ---- 風牌 ----
+        const windPongs = [1, 2, 3, 4].filter(v => triplets.some(s => s.suit === 'wind' && s.value === v));
+        if (windPongs.length === 4) {
+            add('大四喜', 16, '東南西北四組刻子');
+        } else {
+            if (windPongs.length === 3 && pair.suit === 'wind') add('小四喜', 8, '三組風牌刻子加一對風牌眼');
+            if (windPongs.includes(prevailingWind + 1)) add(`圈風 ${WIND_NAMES[prevailingWind]}`, 1, `${WIND_NAMES[prevailingWind]}風圈的${WIND_NAMES[prevailingWind]}風刻子`);
+            if (windPongs.includes(seatWind + 1)) add(`門風 ${WIND_NAMES[seatWind]}`, 1, `坐${WIND_NAMES[seatWind]}位的${WIND_NAMES[seatWind]}風刻子`);
         }
 
-        // --- 4. 三元牌刻子 (每組1台) ---
-        const dragonNames = ['中', '發', '白'];
-        let dragonPongCount = 0;
-        for (let dv = 1; dv <= 3; dv++) {
-            if (pongSets.some(s => s.suit === 'dragon' && s.value === dv)) {
-                dragonPongCount++;
-                currentItems.push({
-                    name: `${dragonNames[dv - 1]}刻`,
-                    fan: 1,
-                    description: `持有三元牌「${dragonNames[dv - 1]}」的刻子`
-                });
-            }
-        }
+        // ---- 碰碰胡、暗刻 ----
+        if (triplets.length === sets.length) add('碰碰胡', 4, '全部是刻子（或槓），沒有順子');
+        const concealedTriplets = triplets.filter(s => s.concealed).length;
+        if (concealedTriplets >= 5) add('五暗刻', 8, '五組暗刻（暗槓也算）');
+        else if (concealedTriplets === 4) add('四暗刻', 5, '四組暗刻（暗槓也算）');
+        else if (concealedTriplets === 3) add('三暗刻', 2, '三組暗刻（暗槓也算）');
 
-        // --- 5. 大三元 (8台, replaces individual dragon pongs) ---
-        if (dragonPongCount === 3) {
-            // Remove individual dragon items and add 大三元
-            const filtered = currentItems.filter(item => !['中刻', '發刻', '白刻'].includes(item.name));
-            currentItems.length = 0;
-            currentItems.push(...filtered);
-            currentItems.push({ name: '大三元', fan: 8, description: '中、發、白三組都是刻子' });
-        }
+        // ---- 一色 ----
+        const kinds: Kind[] = [pair, ...sets];
+        const numberSuits = new Set(kinds.filter(isNumberTile).map(k => k.suit));
+        const hasHonor = kinds.some(k => k.suit === 'wind' || k.suit === 'dragon');
+        if (numberSuits.size === 0) add('字一色', 16, '全部是字牌');
+        else if (numberSuits.size === 1 && !hasHonor) add('清一色', 8, '全部是同一種數牌');
+        else if (numberSuits.size === 1) add('混一色', 4, '一種數牌加字牌');
 
-        // --- 6. 圈風刻 (1台) ---
-        const windNames = ['東', '南', '西', '北'];
-        if (pongSets.some(s => s.suit === 'wind' && s.value === prevailingWind + 1)) {
-            currentItems.push({
-                name: `圈風 ${windNames[prevailingWind]}`,
-                fan: 1,
-                description: `持有圈風「${windNames[prevailingWind]}」的刻子`
-            });
-        }
+        // ---- 花牌 ----
+        items.push(...flowerItems);
 
-        // --- 7. 門風刻 (1台) ---
-        if (pongSets.some(s => s.suit === 'wind' && s.value === seatWind + 1)) {
-            currentItems.push({
-                name: `門風 ${windNames[seatWind]}`,
-                fan: 1,
-                description: `持有門風「${windNames[seatWind]}」的刻子`
-            });
-        }
+        // ---- 胡牌的時機 ----
+        if (isRobKong) add('搶槓', 1, '胡別人加槓的那張牌');
+        if (isKongDraw && isZimo) add('槓上開花', 1, '槓牌或補花後補進來的牌自摸');
+        if (isLastTile && isZimo) add('海底撈月', 1, '摸牌牆最後一張自摸');
+        if (isLastTile && !isZimo && !isRobKong) add('河底撈魚', 1, '胡最後一張打出來的牌');
 
-        // --- 8. 風牌刻子數量 for 大/小四喜 ---
-        let windPongCount = 0;
-        let windPairCount = 0;
-        for (let wv = 1; wv <= 4; wv++) {
-            if (pongSets.some(s => s.suit === 'wind' && s.value === wv)) {
-                windPongCount++;
-            }
-            if (pair.suit === 'wind' && pair.value === wv) {
-                windPairCount++;
-            }
-        }
+        // ---- 莊家 ----
+        if (isDealer) items.push(dealerItem(lianZhuangCount));
 
-        // --- 9. 大四喜 (16台) ---
-        if (windPongCount === 4) {
-            // Remove individual wind items
-            const filtered = currentItems.filter(item => !item.name.startsWith('圈風') && !item.name.startsWith('門風'));
-            currentItems.length = 0;
-            currentItems.push(...filtered);
-            currentItems.push({ name: '大四喜', fan: 16, description: '東南西北四組都是刻子' });
-        }
-        // --- 10. 小四喜 (8台) ---
-        else if (windPongCount === 3 && windPairCount === 1) {
-            const filtered = currentItems.filter(item => !item.name.startsWith('圈風') && !item.name.startsWith('門風'));
-            currentItems.length = 0;
-            currentItems.push(...filtered);
-            currentItems.push({ name: '小四喜', fan: 8, description: '三組風牌刻子 + 一組風牌對子' });
-        }
-
-        // --- 11. 平胡 (1台) ---
-        // All chows + pair with no honors, and pair is not a yakuhai
-        const allChows = pongSets.length === 0;
-        const noHonorTiles = allTiles.every(t => isNumberSuit(t.suit));
-        if (allChows && noHonorTiles) {
-            currentItems.push({ name: '平胡', fan: 1, description: '全部是順子，無字牌' });
-        }
-
-        // --- 12. 碰碰胡 / 對對胡 (2台) ---
-        if (chowSets.length === 0 && pongSets.length > 0) {
-            currentItems.push({ name: '碰碰胡', fan: 2, description: '全部是刻子（或槓），無順子' });
-        }
-
-        // --- 13. 三暗刻 (2台) ---
-        if (concealedPongs.length >= 3) {
-            currentItems.push({ name: '三暗刻', fan: 2, description: '三組暗刻（未鳴牌的刻子）' });
-        }
-
-        // --- 14. 四暗刻 (5台) ---
-        if (concealedPongs.length >= 4) {
-            // Replace 三暗刻
-            const filtered = currentItems.filter(item => item.name !== '三暗刻');
-            currentItems.length = 0;
-            currentItems.push(...filtered);
-            currentItems.push({ name: '四暗刻', fan: 5, description: '四組暗刻（未鳴牌的刻子）' });
-        }
-
-        // --- 15. Suit analysis: 清一色 / 混一色 / 字一色 ---
-        const numberSuits = new Set(allTiles.filter(t => isNumberSuit(t.suit)).map(t => t.suit));
-        const hasHonor = allTiles.some(t => isHonor(t.suit));
-        const hasNumber = numberSuits.size > 0;
-
-        // 字一色 (16台): all honor tiles
-        if (!hasNumber && hasHonor) {
-            currentItems.push({ name: '字一色', fan: 16, description: '全部是字牌（風牌+三元牌）' });
-        }
-        // 清一色 (8台): one number suit, no honors
-        else if (numberSuits.size === 1 && !hasHonor) {
-            const suitName = numberSuits.values().next().value === 'wan' ? '萬' :
-                numberSuits.values().next().value === 'tong' ? '筒' : '索';
-            currentItems.push({ name: '清一色', fan: 8, description: `全部是${suitName}子牌` });
-        }
-        // 混一色 (4台): one number suit + honors
-        else if (numberSuits.size === 1 && hasHonor) {
-            currentItems.push({ name: '混一色', fan: 4, description: '一種數牌 + 字牌' });
-        }
-
-        // --- 16. 海底撈月 (1台) ---
-        if (isLastTile && isZimo) {
-            currentItems.push({ name: '海底撈月', fan: 1, description: '摸到牌牆最後一張牌胡牌' });
-        }
-
-        // --- 17. 河底撈魚 (1台) ---
-        if (isLastTile && !isZimo) {
-            currentItems.push({ name: '河底撈魚', fan: 1, description: '胡了最後一張打出的牌' });
-        }
-
-        // --- 18. 槓上開花 (1台) ---
-        if (isKongDraw) {
-            currentItems.push({ name: '槓上開花', fan: 1, description: '槓牌後補牌胡牌' });
-        }
-
-        // --- 19. 莊家/連莊 (1台 + 2n台) ---
-        // 台灣麻將規則：莊家 1台，連n拉n額外加 2n台
-        if (isDealer) {
-            const lianFan = lianZhuangCount * 2;
-            const totalZhuangFan = 1 + lianFan;
-            currentItems.push({
-                name: lianZhuangCount > 0 ? `莊家 (連${lianZhuangCount}拉${lianZhuangCount})` : '莊家',
-                fan: totalZhuangFan,
-                description: lianZhuangCount > 0 ? `莊家1台 + 連${lianZhuangCount}2n台` : '莊家1台'
-            });
-        }
-
-        // --- 19. 全求人 (2台) ---
-        if (melds.length >= 5 && !isZimo) {
-            currentItems.push({ name: '全求人', fan: 2, description: '全部靠吃碰槓，胡別人打的牌' });
-        }
-
-        // --- 20. 搶槓 (1台) ---
-        // This would need special context - skip for now as it requires tracking
-
-        // Calculate total for this decomposition
-        const totalFan = currentItems.reduce((sum, item) => sum + item.fan, 0);
-
-        // Ensure minimum 1 台 (台灣麻將基本規則：無台不能胡)
-        // If no fan items at all, it's a "雞胡" which may or may not be allowed
-        // For now, we'll add it as info
-
-        if (totalFan > bestScore) {
-            bestScore = totalFan;
-            bestItems = [...currentItems];
+        const fan = items.reduce((sum, item) => sum + item.fan, 0);
+        if (fan > bestFan) {
+            bestFan = fan;
+            best = items;
         }
     }
 
-    // If no valid decompositions found (should not happen if checkHu passed)
-    if (decompositions.length === 0) {
-        // Fallback: just check zimo/menqing
-        if (isZimo) bestItems.push({ name: '自摸', fan: 1, description: '自己摸到胡牌' });
-        if (isMenqing) bestItems.push({ name: '門清', fan: 1, description: '沒有吃碰槓' });
-        bestScore = bestItems.reduce((sum, item) => sum + item.fan, 0);
+    // 不是標準胡牌（不該發生）：只算花和莊家
+    if (!best) {
+        best = [...flowerItems];
+        if (isDealer) best.push(dealerItem(lianZhuangCount));
     }
+    return toResult(best);
+}
 
-    // If still 0 fan, it's a 雞胡 (chicken hand) — minimum 1台 in some rulesets
-    if (bestScore === 0) {
-        bestItems.push({ name: '雞胡', fan: 1, description: '無特殊台數，基本胡牌' });
-        bestScore = 1;
-    }
-
-    // Calculate points: 底分 + 台數
-    const basePoints = 1; // 底 (base)
-    const totalPoints = basePoints + bestScore; // Simplified: each player pays (base + fan)
-
-    return {
-        totalFan: bestScore,
-        items: bestItems,
-        basePoints,
-        totalPoints
-    };
+/** 花胡：八仙過海（一個人拿齊八張花）、七搶一（拿七張花，搶走別人那一張） */
+export function calculateFlowerWinScore(kind: 'eightFlowers' | 'sevenRobOne', isDealer: boolean, lianZhuangCount: number): ScoringResult {
+    const items: FanItem[] = kind === 'eightFlowers'
+        ? [{ name: '八仙過海', fan: 8, description: '一個人集齊八張花，算自摸' }]
+        : [{ name: '七搶一', fan: 8, description: '拿到七張花，搶走別人的第八張，被搶的人算放槍' }];
+    if (isDealer) items.push(dealerItem(lianZhuangCount));
+    return toResult(items);
 }

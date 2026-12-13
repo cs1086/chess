@@ -1,14 +1,11 @@
 
 import { useState, useEffect, useRef } from 'react';
-import { ref, set, onValue, push, update, remove, onDisconnect, increment } from 'firebase/database';
+import { ref, set, onValue, push, update, remove, onDisconnect, increment, runTransaction } from 'firebase/database';
 import { db } from '../firebase/config';
-import type { UserProfile, ChatMessage, GameState, Room, GameType, MahjongGameState, MahjongPlayer, MahjongTile, Piece, BigTwoGameState, BigTwoPlayer, BigTwoPlay } from '../types';
+import type { UserProfile, ChatMessage, GameState, Room, GameType, MahjongGameState, Piece, BigTwoGameState, BigTwoPlayer, BigTwoPlay } from '../types';
 import { initializeBoard, canCapture, isValidMove, checkWinner } from '../utils/gameLogic';
-import {
-    initializeMahjongDeck, shuffleTiles, dealTiles,
-    canChi, canPong, canKong, findChiTiles, checkHu, sortHand
-} from '../utils/mahjongLogic';
-import { calculateScore } from '../utils/mahjongScoring';
+import { createMahjongGame, normalizeMahjongState, setAutoPlay, toFirebaseValue } from '../utils/mahjongEngine';
+import { commitMahjongAction } from './useMahjongController';
 import {
     initializeBigTwoDeck, shuffleBigTwoDeck, dealBigTwoCards,
     findClub3Holder, isValidPlay, detectHandType, botSelectCards
@@ -18,6 +15,25 @@ import { GAME_CONFIGS } from '../utils/gameConfig';
 const ADMIN_ID = 'mouse530';
 
 const generateSessionId = () => Math.random().toString(36).substring(2, 15);
+
+/** Firebase 會把陣列存成物件：讀回來轉成陣列 */
+const toUserList = (v: unknown): UserProfile[] =>
+    (Array.isArray(v) ? v.filter(Boolean) : v && typeof v === 'object' ? Object.values(v) : []) as UserProfile[];
+
+/**
+ * 用 transaction 改房間（加入、準備、離開、踢人）：一律改資料庫裡最新的房間，
+ * 好幾個人同時操作時才不會把別人的變更蓋掉。
+ * change 回傳 undefined 表示不改；回傳 null 表示刪掉房間。
+ */
+const changeRoom = (roomId: string, change: (room: Room) => Room | null | undefined) =>
+    runTransaction(ref(db, `rooms/${roomId}`), (raw: unknown) => {
+        if (!raw) return raw; // 本機還沒有資料：SDK 會拿伺服器上的值重試
+        const current = raw as Room;
+        const next = change({ ...current, players: toUserList(current.players), spectators: toUserList(current.spectators) });
+        return next === undefined ? undefined : next;
+    }).catch(err => {
+        console.error('更新房間失敗', err);
+    });
 
 export const useFirebase = (initialUserId: string | null) => {
     const [user, setUser] = useState<UserProfile | null>(null);
@@ -43,21 +59,27 @@ export const useFirebase = (initialUserId: string | null) => {
 
         const userRef = ref(db, `users/${initialUserId}`);
         const unsubscribeUser = onValue(userRef, (snapshot) => {
-            if (!snapshot.exists()) {
-                const newUser: UserProfile = {
-                    id: initialUserId,
-                    name: initialUserId,
-                    wins: 0,
-                    losses: 0,
-                    surrenders: 0,
-                    runaways: 0,
-                    rejections: 0,
-                    lastOnline: Date.now(),
-                    inChatRoom: false,
-                    isOnline: true,
-                    sessionId: mySessionId
-                };
-                set(userRef, newUser);
+            // 新帳號：下面的 update(isOnline, sessionId) 會比這裡先寫進去，
+            // 所以看到的資料「存在」卻少了戰績等欄位。只補缺的欄位，不動已有的戰績。
+            const stored = (snapshot.val() ?? {}) as Partial<UserProfile>;
+            const defaults: UserProfile = {
+                id: initialUserId,
+                name: initialUserId,
+                wins: 0,
+                losses: 0,
+                surrenders: 0,
+                runaways: 0,
+                rejections: 0,
+                lastOnline: Date.now(),
+                inChatRoom: false,
+                isOnline: true,
+                sessionId: mySessionId
+            };
+            const missing = Object.fromEntries(
+                Object.entries(defaults).filter(([key]) => stored[key as keyof UserProfile] === undefined)
+            );
+            if (Object.keys(missing).length > 0) {
+                update(userRef, missing); // 補好之後會再收到一次完整的資料
             } else {
                 const userData = snapshot.val() as UserProfile;
                 if (!isAdmin && userData.sessionId && userData.sessionId !== mySessionId && userData.isOnline) {
@@ -193,14 +215,6 @@ export const useFirebase = (initialUserId: string | null) => {
 
     const joinRoom = async (roomId: string, password?: string) => {
         if (!user) return;
-        const roomRef = ref(db, `rooms/${roomId}`);
-
-        // Transaction to ensure atomic join
-        // For simplicity in this non-production env, we'll read then write, 
-        // but ideally should use runTransaction for concurrency safe updates.
-        // Given the constraints and libraries, standard read-check-write:
-
-        // Note: In a real app, use runTransaction. Here simple check:
         const room = rooms.find(r => r.id === roomId);
         if (!room) { alert('房間不存在'); return; }
 
@@ -209,59 +223,53 @@ export const useFirebase = (initialUserId: string | null) => {
             return;
         }
 
-        if (room.players.length >= room.maxPlayers) {
+        // 遊戲進行中（大廳顯示「觀戰」）：進去觀戰，不要變成沒有位子的玩家
+        if (room.status === 'playing') {
+            if (room.allowSpectators) await joinSpectateRoom(roomId);
+            else alert('遊戲進行中');
+            return;
+        }
+
+        // 用 transaction 加入：好幾個人同時加入時才不會互相蓋掉
+        let outcome = 'joined' as 'joined' | 'full';
+        const result = await changeRoom(roomId, r => {
+            if (r.players.some(p => p.id === user.id)) { outcome = 'joined'; return undefined; }
+            if (r.players.length >= r.maxPlayers) { outcome = 'full'; return undefined; }
+            outcome = 'joined';
+            return { ...r, players: [...r.players, user], spectators: r.spectators.filter(sp => sp.id !== user.id) };
+        });
+        if (!result) return; // 寫入失敗（錯誤已記錄）
+        if (!result.snapshot.exists()) { alert('房間不存在'); return; }
+        if (outcome === 'full') {
             // If full, try generic spectate if allowed
             if (room.allowSpectators) {
-                joinSpectateRoom(roomId);
+                await joinSpectateRoom(roomId);
                 return;
             }
             alert('房間已滿');
             return;
         }
-
-        const updatedPlayers = [...room.players, user];
-        await update(roomRef, { players: updatedPlayers });
         setIsInLobby(false);
     };
 
     const joinSpectateRoom = async (roomId: string) => {
         if (!user) return;
-        const room = rooms.find(r => r.id === roomId);
-        if (!room) return;
-
-        if (room.spectators.some(s => s.id === user.id)) {
-            setIsInLobby(false);
-            return;
-        }
-
-        const updatedSpectators = [...room.spectators, user];
-        await update(ref(db, `rooms/${roomId}`), { spectators: updatedSpectators });
-        setIsInLobby(false);
+        const result = await changeRoom(roomId, r => (
+            r.spectators.some(sp => sp.id === user.id) ? undefined : { ...r, spectators: [...r.spectators, user] }
+        ));
+        if (result?.snapshot.exists()) setIsInLobby(false); // 房間已經不在了：留在大廳
     }
 
     const leaveRoom = async () => {
         if (!user || !currentRoom) return;
 
-        // Remove user from players
-        const newPlayers = (currentRoom.players || []).filter(p => p.id !== user.id);
-        const newSpectators = (currentRoom.spectators || []).filter(s => s.id !== user.id);
-
-        if (newPlayers.length === 0) {
-            // Room empty, delete it
-            await remove(ref(db, `rooms/${currentRoom.id}`));
-        } else {
-            const updates: Partial<Room> = {
-                players: newPlayers,
-                spectators: newSpectators
-            };
-
+        await changeRoom(currentRoom.id, r => {
+            const players = r.players.filter(p => p.id !== user.id);
+            const spectators = r.spectators.filter(sp => sp.id !== user.id);
+            if (players.length === 0) return null; // Room empty, delete it
             // If host left, assign new host
-            if (currentRoom.hostId === user.id && newPlayers.length > 0) {
-                updates.hostId = newPlayers[0].id;
-            }
-
-            await update(ref(db, `rooms/${currentRoom.id}`), updates);
-        }
+            return { ...r, players, spectators, hostId: r.hostId === user.id ? players[0].id : r.hostId };
+        });
 
         setIsInLobby(true);
         setCurrentRoom(null);
@@ -271,24 +279,20 @@ export const useFirebase = (initialUserId: string | null) => {
         if (!user || !currentRoom || currentRoom.hostId !== user.id) return;
         if (userIdToKick === user.id) return; // Cannot kick self
 
-        const newPlayers = (currentRoom.players || []).filter(p => p.id !== userIdToKick);
-        const newSpectators = (currentRoom.spectators || []).filter(s => s.id !== userIdToKick);
-
-        await update(ref(db, `rooms/${currentRoom.id}`), {
-            players: newPlayers,
-            spectators: newSpectators
-        });
+        await changeRoom(currentRoom.id, r => (r.hostId !== user.id ? undefined : {
+            ...r,
+            players: r.players.filter(p => p.id !== userIdToKick),
+            spectators: r.spectators.filter(sp => sp.id !== userIdToKick),
+        }));
     };
 
     const toggleReady = async () => {
         if (!user || !currentRoom) return;
-        const newPlayers = currentRoom.players.map(p =>
-            p.id === user.id ? { ...p, isReady: !p.isReady } : p
-        );
-        await update(ref(db, `rooms/${currentRoom.id}`), { players: newPlayers });
+        await changeRoom(currentRoom.id, r => (!r.players.some(p => p.id === user.id) ? undefined : {
+            ...r,
+            players: r.players.map(p => (p.id === user.id ? { ...p, isReady: !p.isReady } : p)),
+        }));
     };
-
-
 
     const startGame = async () => {
         if (!user || !currentRoom || currentRoom.hostId !== user.id) return;
@@ -367,43 +371,7 @@ export const useFirebase = (initialUserId: string | null) => {
                 black: !p1IsRed ? { ...p1, wins: 0, losses: 0 } : { ...p2, wins: 0, losses: 0 }
             };
         } else if (currentRoom.gameType === 'mahjong') {
-            const tiles = shuffleTiles(initializeMahjongDeck());
-            const { hands, wall } = dealTiles(tiles);
-
-            const d1 = Math.floor(Math.random() * 6) + 1;
-            const d2 = Math.floor(Math.random() * 6) + 1;
-            const d3 = Math.floor(Math.random() * 6) + 1;
-            const dice = [d1, d2, d3];
-            const diceSum = d1 + d2 + d3;
-            const dealerIndex = (diceSum - 1) % 4;
-
-            const playersList: MahjongPlayer[] = activePlayers.slice(0, 4).map((p, index) => {
-                const relativeIndex = (index - dealerIndex + 4) % 4;
-                return {
-                    id: p.id,
-                    name: p.name,
-                    wind: relativeIndex,
-                    hand: hands[relativeIndex],
-                    melds: [],
-                    discarded: [],
-                    score: 0
-                };
-            });
-
-            newMahjongGame = {
-                players: playersList,
-                wall,
-                wallCount: wall.length,
-                currentTurn: playersList[dealerIndex].id, // Dealer starts
-                dice: dice,
-                prevailingWind: 0, // East
-                dealer: dealerIndex,
-                gameStatus: 'playing',
-                round: 1,
-                totalRounds: 16,
-                discardedTiles: [],
-                lianZhuangCount: 0
-            };
+            newMahjongGame = createMahjongGame(activePlayers.slice(0, 4).map(p => ({ id: p.id, name: p.name })));
         } else if (currentRoom.gameType === 'big_two') {
             const deck = shuffleBigTwoDeck(initializeBigTwoDeck());
             const hands = dealBigTwoCards(deck);
@@ -458,7 +426,7 @@ export const useFirebase = (initialUserId: string | null) => {
             });
             setCurrentGameId(gameId);
         } else if (newMahjongGame) {
-            await set(ref(db, `games/${gameId}`), newMahjongGame);
+            await set(ref(db, `games/${gameId}`), toFirebaseValue(newMahjongGame));
             await update(ref(db, `rooms/${currentRoom.id}`), {
                 status: 'playing',
                 activeGameId: gameId,
@@ -566,52 +534,8 @@ export const useFirebase = (initialUserId: string | null) => {
                     setGameState(null);
                     setMahjongState(null);
                 } else if (data.wall !== undefined || data.prevailingWind !== undefined) {
-                    // Mahjong game - normalize all arrays from Firebase
-                    const toArray = (val: any): any[] => {
-                        if (!val) return [];
-                        if (Array.isArray(val)) return val;
-                        if (typeof val === 'object') return Object.values(val);
-                        return [];
-                    };
-
-                    const normalizedPlayers = toArray(data.players).map((p: any) => ({
-                        ...p,
-                        hand: toArray(p.hand),
-                        discarded: toArray(p.discarded),
-                        melds: toArray(p.melds).map((m: any) => ({
-                            ...m,
-                            tiles: toArray(m.tiles)
-                        })),
-                        score: p.score || 0,
-                        wind: p.wind ?? 0,
-                    }));
-
-                    const normalizedState: MahjongGameState = {
-                        ...data,
-                        players: normalizedPlayers,
-                        wall: toArray(data.wall),
-                        wallCount: data.wallCount ?? toArray(data.wall).length,
-                        dice: toArray(data.dice),
-                        prevailingWind: data.prevailingWind ?? 0,
-                        dealer: data.dealer ?? 0,
-                        round: data.round ?? 1,
-                        gameStatus: data.gameStatus || 'playing',
-                        currentTurn: data.currentTurn || '',
-                        discardedTiles: toArray(data.discardedTiles),
-                    };
-
-                    // Normalize pendingAction if present
-                    if (data.pendingAction) {
-                        normalizedState.pendingAction = {
-                            ...data.pendingAction,
-                            tile: data.pendingAction.tile,
-                            fromPlayer: data.pendingAction.fromPlayer,
-                            targetPlayers: toArray(data.pendingAction.targetPlayers),
-                            actions: toArray(data.pendingAction.actions),
-                        };
-                    }
-
-                    setMahjongState(normalizedState);
+                    // Mahjong: Firebase 會把陣列存成物件、刪掉空陣列，讀回來時先整理
+                    setMahjongState(normalizeMahjongState(data));
                     setGameState(null);
                     setBigTwoState(null);
                 } else {
@@ -826,11 +750,10 @@ export const useFirebase = (initialUserId: string | null) => {
         // User remains in room, but we reset room status to waiting
         if (currentRoom) {
             // Reset all players to not ready
-            const resetPlayers = (currentRoom.players || []).map(p => ({ ...p, isReady: false }));
-            await update(ref(db, `rooms/${currentRoom.id}`), {
-                status: 'waiting',
-                players: resetPlayers,
-                activeGameId: null
+            await changeRoom(currentRoom.id, r => {
+                const next: Room = { ...r, status: 'waiting', players: r.players.map(p => ({ ...p, isReady: false })) };
+                delete next.activeGameId;
+                return next;
             });
         }
     };
@@ -849,445 +772,64 @@ export const useFirebase = (initialUserId: string | null) => {
         // Implementation...
     };
 
-    // --- Mahjong Logic ---
+    // --- Mahjong ---
+    // 規則在 utils/mahjongEngine.ts，玩家動作與代打在 hooks/useMahjongController.ts；這裡只管房間。
 
-    const drawMahjongTile = async () => {
-        if (!mahjongState || !currentGameId || !user) return;
-        if (mahjongState.gameStatus !== 'playing') return;
-        if (mahjongState.pendingAction) return; // Don't draw while there's a pending action
-
-        const currentPlayerId = mahjongState.currentTurn;
-        if (currentPlayerId !== user.id && !currentPlayerId.startsWith('bot_')) return;
-
-        const playerIndex = mahjongState.players.findIndex(p => p.id === currentPlayerId);
-        if (playerIndex === -1) return;
-        const player = mahjongState.players[playerIndex];
-        const hand = player.hand || [];
-        const meldCount = (player.melds || []).length;
-        const effectiveSize = hand.length + meldCount * 3;
-
-        // Already has enough tiles to discard (17 effective tiles)
-        if (effectiveSize >= 17) return;
-
-        const wall = mahjongState.wall || [];
-        // Taiwan 16-tile Mahjong: 16 tiles are reserved at the end.
-        // If normal draw would take from these 16, it's a draw (和局).
-        if (wall.length <= 16) {
-            // 流局 (Exhaustive draw)
-            await update(ref(db, `games/${currentGameId}`), {
-                gameStatus: 'ended',
-                endReason: 'exhaustive_draw',
-                pendingAction: null
-            });
-            await update(ref(db, `rooms/${currentRoom?.id}`), { status: 'ended' });
-            return;
-        }
-
-        const newWall = [...wall];
-        const tile = newWall.pop();
-        if (!tile) return;
-
-        const newPlayers = [...mahjongState.players];
-        newPlayers[playerIndex] = {
-            ...player,
-            hand: sortHand([...hand, tile])
+    /**
+     * 一將打完後，房主用同一桌再開一將：還在房間的玩家留在原位，
+     * 已經離開的人換成電腦；房間裡沒坐到位子的人優先補進空位。
+     */
+    const restartMahjongMatch = async () => {
+        if (!user || !currentRoom || currentRoom.hostId !== user.id || !mahjongState) return;
+        const isBot = (id: string) => id.startsWith('bot_');
+        const roomHumans = (currentRoom.players || []).filter(p => !isBot(p.id));
+        const old = mahjongState.players;
+        const keep = old.map(p => (isBot(p.id) || roomHumans.some(h => h.id === p.id) ? p : null));
+        const waiting = roomHumans.filter(h => !old.some(p => p.id === h.id));
+        const usedNames = new Set(old.filter(p => isBot(p.id)).map(p => p.name));
+        let botNo = 0;
+        const newBotName = () => {
+            do botNo++; while (usedNames.has(`電腦玩家 ${botNo}`));
+            usedNames.add(`電腦玩家 ${botNo}`);
+            return `電腦玩家 ${botNo}`;
         };
-
-        // Check Zimo (Self Draw Win)
-        const canZimo = checkHu(newPlayers[playerIndex].hand);
-
-        if (canZimo) {
-            await update(ref(db, `games/${currentGameId}`), {
-                wall: newWall,
-                wallCount: newWall.length,
-                players: newPlayers,
-                lastDrawnTileId: tile.id,
-                pendingAction: {
-                    tile,
-                    fromPlayer: currentPlayerId,
-                    targetPlayers: [currentPlayerId],
-                    actions: [{ playerId: currentPlayerId, canHu: true }]
-                }
-            });
-        } else {
-            await update(ref(db, `games/${currentGameId}`), {
-                wall: newWall,
-                wallCount: newWall.length,
-                players: newPlayers,
-                lastDrawnTileId: tile.id,
-            });
-        }
+        const seats = keep.map((p, i) => {
+            if (p && !isBot(p.id)) return { id: p.id, name: p.name };
+            const human = waiting.shift();
+            if (human) return { id: human.id, name: human.name };
+            if (p) return { id: p.id, name: p.name };
+            return { id: `bot_${Date.now()}_${i}`, name: newBotName() };
+        });
+        const gameId = `game_${currentRoom.id}_${Date.now()}`;
+        await set(ref(db, `games/${gameId}`), toFirebaseValue(createMahjongGame(seats)));
+        await update(ref(db, `rooms/${currentRoom.id}`), { status: 'playing', activeGameId: gameId });
+        seats.forEach(s => {
+            if (!isBot(s.id)) update(ref(db, `users/${s.id}`), { activeGameId: gameId });
+        });
+        setCurrentGameId(gameId);
     };
 
-    const discardMahjongTile = async (tileId: string) => {
-        console.log('discardMahjongTile called:', tileId);
-        if (!mahjongState || !currentGameId) {
-            console.log('Discard failed: state or gameId missing', { mahjongState: !!mahjongState, currentGameId });
+    /**
+     * 離開麻將牌局。
+     * 觀戰的人直接離開；還有其他真人坐在桌上時，自己的位子改由電腦托管、牌局繼續；
+     * 只剩自己一個真人時，這一將結束、房間回到等待畫面。
+     */
+    const leaveMahjongMatch = async () => {
+        if (!user || !currentRoom) return;
+        const seated = !!mahjongState && mahjongState.players.some(p => p.id === user.id);
+        const othersSeated = (currentRoom.players || []).some(p => p.id !== user.id && !!mahjongState?.players.some(s => s.id === p.id));
+        if (seated && (!othersSeated || !currentGameId)) {
+            await exitGame();
             return;
         }
-        if (mahjongState.gameStatus !== 'playing') {
-            console.log('Discard failed: game not in playing status', mahjongState.gameStatus);
-            return;
+        if (seated && currentGameId) {
+            await commitMahjongAction(currentGameId, undefined, s => setAutoPlay(s, user.id, true) ?? s);
         }
-        if (mahjongState.pendingAction) {
-            console.log('Discard failed: pending action exists', mahjongState.pendingAction);
-            return; // Can't discard while pending action
-        }
-
-        const currentPlayerId = mahjongState.currentTurn;
-        if (currentPlayerId !== user?.id && !currentPlayerId.startsWith('bot_')) {
-            console.log('Discard failed: Not your turn or not a bot', { current: currentPlayerId, me: user?.id });
-            return;
-        }
-
-        const playerIndex = mahjongState.players.findIndex(p => p.id === currentPlayerId);
-        if (playerIndex === -1) return;
-        const player = mahjongState.players[playerIndex];
-        const hand = player.hand || [];
-
-        const tileIndex = hand.findIndex(t => t.id === tileId);
-        if (tileIndex === -1) return;
-
-        const tile = hand[tileIndex];
-        const newHand = [...hand];
-        newHand.splice(tileIndex, 1);
-
-        const newPlayers = [...mahjongState.players];
-        newPlayers[playerIndex] = {
-            ...player,
-            hand: sortHand(newHand),
-            discarded: [...(player.discarded || []), tile]
-        };
-
-        // Check if other players can claim the discarded tile (Chi, Pong, Kong, Hu)
-        const pendingActions: {
-            playerId: string;
-            canChi?: boolean;
-            canPong?: boolean;
-            canKong?: boolean;
-            canHu?: boolean;
-        }[] = [];
-
-        for (const p of mahjongState.players) {
-            if (p.id === currentPlayerId) continue;
-            if (!p.hand || p.hand.length === 0) continue;
-
-            try {
-                const pongResult = canPong(p.hand, tile);
-                const kongResult = canKong(p.hand, tile);
-                const isNextPlayer = (p.wind === (player.wind + 1) % 4);
-                const chiResult = isNextPlayer ? canChi(p.hand, tile) : false;
-                const huResult = checkHu([...p.hand, tile]);
-
-                if (pongResult || kongResult || chiResult || huResult) {
-                    pendingActions.push({
-                        playerId: p.id,
-                        canPong: pongResult || false,
-                        canKong: kongResult || false,
-                        canChi: chiResult || false,
-                        canHu: huResult || false
-                    });
-                }
-            } catch (e) {
-                console.error(`Error checking claims for player ${p.id}:`, e);
-            }
-        }
-
-        const updateData: any = {
-            players: newPlayers,
-            lastDrawnTileId: null,
-            lastDiscard: {
-                tile,
-                player: currentPlayerId,
-                timestamp: Date.now()
-            },
-            discardedTiles: [...(mahjongState.discardedTiles || []), tile]
-        };
-
-        if (pendingActions.length > 0) {
-            // Priority: Hu(3) > Pong/Kong(2) > Chi(1)
-            const getScore = (pa: any) => {
-                if (pa.canHu) return 3;
-                if (pa.canPong || pa.canKong) return 2;
-                if (pa.canChi) return 1;
-                return 0;
-            };
-
-            const maxScore = Math.max(...pendingActions.map(getScore));
-            const highestPriorityPlayers = pendingActions.filter(pa => getScore(pa) === maxScore);
-
-            let firstTargetId = '';
-            if (maxScore === 3) {
-                // Multiple Hu: Pick the one closest to discarder downstream (playerIndex)
-                highestPriorityPlayers.sort((a, b) => {
-                    const idxA = mahjongState.players.findIndex(p => p.id === a.playerId);
-                    const idxB = mahjongState.players.findIndex(p => p.id === b.playerId);
-                    const distA = (idxA - playerIndex + 4) % 4;
-                    const distB = (idxB - playerIndex + 4) % 4;
-                    return distA - distB;
-                });
-                firstTargetId = highestPriorityPlayers[0].playerId;
-            } else {
-                // Pong/Kong/Chi normally only one player can do these per discard
-                firstTargetId = highestPriorityPlayers[0].playerId;
-            }
-
-            updateData.pendingAction = {
-                tile,
-                fromPlayer: currentPlayerId,
-                targetPlayers: [firstTargetId],
-                actions: pendingActions
-            };
-        } else {
-            // No one can claim, advance to next turn
-            const nextPlayerIndex = (playerIndex + 1) % mahjongState.players.length;
-            const nextPlayerId = mahjongState.players[nextPlayerIndex]?.id;
-            updateData.currentTurn = nextPlayerId;
-            updateData.pendingAction = null;
-        }
-
-        try {
-            await update(ref(db, `games/${currentGameId}`), updateData);
-        } catch (e) {
-            console.error('Error updating game state after discard:', e);
-        }
+        await update(ref(db, `users/${user.id}`), { activeGameId: null });
+        // 先離開房間再清掉牌局，避免房間的監聽又把牌局接回來
+        await leaveRoom();
+        setCurrentGameId(null);
     };
-
-    // Unified action handlers are defined below in the "Action Handlers" section.
-
-
-    // Bot & Human Mahjong Logic
-    const mahjongBotInProgress = useRef(false);
-
-    // Helper: determine if a player needs to draw or discard
-    // In 16-tile Mahjong: each player starts with 16 tiles.
-    // After melds, hand shrinks. The total tiles accounted for = hand + melds*3.
-    // Need to draw: total == 16 (or any multiple where hand needs +1)
-    // Need to discard: total == 17 (hand has an extra tile to discard)
-    const getPlayerTileState = (player: MahjongPlayer): 'need_draw' | 'need_discard' | 'waiting' => {
-        const hand = (player.hand || []);
-        const meldCount = (player.melds || []).length;
-        const effectiveHandSize = hand.length + meldCount * 3;
-        // 16 → need draw, 17 → need discard
-        if (effectiveHandSize <= 16) return 'need_draw';
-        if (effectiveHandSize >= 17) return 'need_discard';
-        return 'waiting';
-    };
-
-    // Effect 1: Bot auto-respond to pendingAction (Sequential Priority)
-    useEffect(() => {
-        if (!mahjongState || !currentRoom || !user || !currentGameId) return;
-        if (mahjongState.gameStatus !== 'playing') return;
-        if (!mahjongState.pendingAction) return;
-        if (currentRoom.hostId !== user.id) return; // Only host processes bots
-
-        const pa = mahjongState.pendingAction;
-        const currentTargetId = pa.targetPlayers?.[0];
-
-        if (!currentTargetId?.startsWith('bot_')) return;
-
-        const timer = setTimeout(async () => {
-            // Re-fetch state logic or rely on mahjongState update
-            if (!mahjongState?.pendingAction || !currentGameId) return;
-            const updatedPA = mahjongState.pendingAction;
-            // Ensure we are still the target
-            if (updatedPA.targetPlayers?.[0] !== currentTargetId) return;
-
-            const botAction = updatedPA.actions.find(a => a.playerId === currentTargetId);
-            if (!botAction) {
-                if (typeof skipActionForPlayer === 'function') await skipActionForPlayer(currentTargetId);
-                return;
-            }
-
-            // Priority: Hu > Pong/Kong > Chi > Skip
-            if (botAction.canHu) {
-                if (typeof performHuForPlayer === 'function') await performHuForPlayer(currentTargetId);
-                return;
-            }
-            if (botAction.canPong && Math.random() < 0.8) {
-                if (typeof performPongForPlayer === 'function') await performPongForPlayer(currentTargetId);
-                return;
-            }
-            if (botAction.canKong && Math.random() < 0.8) {
-                if (typeof performKongForPlayer === 'function') await performKongForPlayer(currentTargetId, updatedPA.tile);
-                return;
-            }
-            if (botAction.canChi && Math.random() < 0.5) {
-                if (typeof performChiForPlayer === 'function') await performChiForPlayer(currentTargetId, updatedPA.tile);
-                return;
-            }
-
-            if (typeof skipActionForPlayer === 'function') await skipActionForPlayer(currentTargetId);
-        }, 1200);
-
-        return () => clearTimeout(timer);
-    }, [mahjongState?.pendingAction, currentRoom?.hostId, user?.id, currentGameId]);
-
-    // Effect 2: Bot draw/discard & Human auto-draw
-    useEffect(() => {
-        if (!mahjongState || !currentRoom || !currentGameId) return;
-        if (mahjongState.gameStatus !== 'playing') return;
-        if (mahjongState.pendingAction) return; // Don't act while pending action exists
-
-        const currentPlayerId = mahjongState.currentTurn;
-        if (!currentPlayerId) return;
-
-        const playerIndex = mahjongState.players.findIndex(p => p.id === currentPlayerId);
-        if (playerIndex === -1) return;
-        const currentPlayer = mahjongState.players[playerIndex];
-        const tileState = getPlayerTileState(currentPlayer);
-
-        // Bot Logic (host processes bot turns)
-        if (currentPlayerId.startsWith('bot_') && currentRoom.hostId === user?.id) {
-            if (mahjongBotInProgress.current) return;
-            mahjongBotInProgress.current = true;
-
-            const timer = setTimeout(async () => {
-                try {
-                    if (!mahjongState || mahjongState.gameStatus !== 'playing' || mahjongState.pendingAction) {
-                        return;
-                    }
-
-                    const pi = mahjongState.players.findIndex(p => p.id === currentPlayerId);
-                    if (pi === -1) return;
-                    const botPlayer = mahjongState.players[pi];
-                    const state = getPlayerTileState(botPlayer);
-
-                    if (state === 'need_draw') {
-                        // Bot draws AND discards in one atomic operation
-                        const wall = mahjongState.wall || [];
-                        if (wall.length === 0) {
-                            await update(ref(db, `games/${currentGameId}`), {
-                                gameStatus: 'ended',
-                                endReason: 'exhaustive_draw'
-                            });
-                            await update(ref(db, `rooms/${currentRoom?.id}`), { status: 'ended' });
-                            return;
-                        }
-
-                        const newWall = [...wall];
-                        const drawnTile = newWall.pop();
-                        if (!drawnTile) return;
-
-                        const newHand = sortHand([...(botPlayer.hand || []), drawnTile]);
-
-                        // Check Zimo first
-                        if (checkHu(newHand)) {
-                            // Bot wins by self-draw! Just update the state
-                            const newPlayers = [...mahjongState.players];
-                            newPlayers[pi] = { ...botPlayer, hand: newHand };
-                            await update(ref(db, `games/${currentGameId}`), {
-                                wall: newWall,
-                                wallCount: newWall.length,
-                                players: newPlayers,
-                                gameStatus: 'ended',
-                                endReason: 'zimo',
-                                winner: currentPlayerId
-                            });
-                            await update(ref(db, `rooms/${currentRoom?.id}`), { status: 'ended' });
-                            return;
-                        }
-
-                        // Bot discards a random tile from the new hand
-                        const tileToDiscard = newHand[Math.floor(Math.random() * newHand.length)];
-                        const discardHand = newHand.filter(t => t.id !== tileToDiscard.id);
-
-                        const newPlayers = [...mahjongState.players];
-                        newPlayers[pi] = {
-                            ...botPlayer,
-                            hand: sortHand(discardHand),
-                            discarded: [...(botPlayer.discarded || []), tileToDiscard]
-                        };
-
-                        // Check if other players can claim the discard
-                        const pendingActions: {
-                            playerId: string;
-                            canChi?: boolean;
-                            canPong?: boolean;
-                            canKong?: boolean;
-                            canHu?: boolean;
-                        }[] = [];
-
-                        for (const p of mahjongState.players) {
-                            if (p.id === currentPlayerId) continue;
-                            if (!p.hand || p.hand.length === 0) continue;
-                            try {
-                                const pongResult = canPong(p.hand, tileToDiscard);
-                                const kongResult = canKong(p.hand, tileToDiscard);
-                                const isNextPlayer = (p.wind === (botPlayer.wind + 1) % 4);
-                                const chiResult = isNextPlayer ? canChi(p.hand, tileToDiscard) : false;
-                                const huResult = checkHu([...p.hand, tileToDiscard]);
-                                if (pongResult || kongResult || chiResult || huResult) {
-                                    pendingActions.push({
-                                        playerId: p.id,
-                                        canPong: pongResult || false,
-                                        canKong: kongResult || false,
-                                        canChi: chiResult || false,
-                                        canHu: huResult || false
-                                    });
-                                }
-                            } catch (e) {
-                                console.error(`Error checking claims for player ${p.id}:`, e);
-                            }
-                        }
-
-                        const updateData: any = {
-                            wall: newWall,
-                            wallCount: newWall.length,
-                            players: newPlayers,
-                            lastDiscard: {
-                                tile: tileToDiscard,
-                                player: currentPlayerId,
-                                timestamp: Date.now()
-                            },
-                            discardedTiles: [...(mahjongState.discardedTiles || []), tileToDiscard]
-                        };
-
-                        if (pendingActions.length > 0) {
-                            updateData.pendingAction = {
-                                tile: tileToDiscard,
-                                fromPlayer: currentPlayerId,
-                                targetPlayers: pendingActions.map(pa => pa.playerId),
-                                actions: pendingActions
-                            };
-                        } else {
-                            const nextPlayerIndex = (pi + 1) % mahjongState.players.length;
-                            updateData.currentTurn = mahjongState.players[nextPlayerIndex]?.id;
-                            updateData.pendingAction = null;
-                        }
-
-                        await update(ref(db, `games/${currentGameId}`), updateData);
-
-                    } else if (state === 'need_discard') {
-                        // Bot already has 17 tiles, just discard
-                        const hand = botPlayer.hand || [];
-                        if (hand.length > 0) {
-                            const randomTile = hand[Math.floor(Math.random() * hand.length)];
-                            if (randomTile?.id) await discardMahjongTile(randomTile.id);
-                        }
-                    }
-                } catch (e) {
-                    console.error('Bot turn error:', e);
-                } finally {
-                    mahjongBotInProgress.current = false;
-                }
-            }, 1000);
-
-            return () => {
-                clearTimeout(timer);
-                mahjongBotInProgress.current = false;
-            };
-        }
-
-        // Human auto-draw
-        if (currentPlayerId === user?.id && tileState === 'need_draw') {
-            const timer = setTimeout(() => {
-                drawMahjongTile();
-            }, 400);
-            return () => clearTimeout(timer);
-        }
-
-    }, [mahjongState, currentRoom?.hostId, user?.id, currentGameId]);
 
     // Dark Chess Bot Logic
     useEffect(() => {
@@ -1631,359 +1173,6 @@ export const useFirebase = (initialUserId: string | null) => {
     }, [bigTwoState?.currentTurn, bigTwoState?.gameStatus, currentRoom?.gameType, user?.id, currentGameId]);
 
 
-    // --- Action Handlers ---
-
-    const performHuForPlayer = async (playerId: string) => {
-        if (!mahjongState || !currentGameId) return;
-        const pa = mahjongState.pendingAction;
-        const tile = pa ? pa.tile : (mahjongState.lastDiscard?.tile);
-        if (!tile) return;
-
-        const playerIndex = mahjongState.players.findIndex(p => p.id === playerId);
-        const player = mahjongState.players[playerIndex];
-        const isZimo = !pa;
-        const isLastTile = (mahjongState.wallCount || 0) === 0;
-
-        const currentDealerIndex = mahjongState.dealer;
-        const currentDealerId = mahjongState.players[currentDealerIndex]?.id;
-        const lianZhuangCount = mahjongState.lianZhuangCount || 0;
-
-        // Taiwan Rules: Add Zhuang Fan if winner is dealer OR winner took dealer's discard
-        const isDealerWin = playerId === currentDealerId;
-        const isDealerLoss = (pa && pa.fromPlayer === currentDealerId);
-        const shouldAddZhuangFan = !!(isDealerWin || isDealerLoss);
-
-        const scoringResult = calculateScore({
-            player,
-            winningTile: tile,
-            isZimo,
-            isLastTile,
-            isKongDraw: mahjongState.isKongDraw || false,
-            prevailingWind: mahjongState.prevailingWind,
-            seatWind: player.wind,
-            isDealer: shouldAddZhuangFan,
-            lianZhuangCount: lianZhuangCount
-        });
-
-        const fromPlayerId = pa?.fromPlayer || '';
-
-        const updatedPlayers = mahjongState.players.map((p: any) => {
-            let newScore = p.score || 0;
-            if (p.id === playerId) {
-                // Winner gets points
-                if (isZimo) {
-                    newScore += scoringResult.totalPoints * 3;
-                } else {
-                    newScore += scoringResult.totalPoints;
-                }
-            } else if (isZimo) {
-                // Everyone else pays if Zimo
-                newScore -= scoringResult.totalPoints;
-            } else if (p.id === fromPlayerId) {
-                // Discarder pays if Rong
-                newScore -= scoringResult.totalPoints;
-            }
-            return { ...p, score: newScore };
-        });
-
-        await update(ref(db, `games/${currentGameId}`), {
-            gameStatus: 'ended',
-            endReason: 'hu',
-            winner: playerId,
-            winningHand: [...(player.hand || []), tile],
-            scoringResult,
-            isZimo,
-            isLastTile,
-            players: updatedPlayers
-        });
-        await update(ref(db, `rooms/${currentRoom?.id}`), { status: 'ended' });
-    };
-
-    const performHu = () => user && performHuForPlayer(user.id);
-
-    const performPongForPlayer = async (playerId: string) => {
-        if (!mahjongState || !currentGameId || !mahjongState.pendingAction) return;
-        const tile = mahjongState.pendingAction.tile;
-        const playerIndex = mahjongState.players.findIndex(p => p.id === playerId);
-        const player = mahjongState.players[playerIndex];
-
-        const newHand = [...(player.hand || [])];
-        let removed = 0;
-        for (let i = newHand.length - 1; i >= 0; i--) {
-            if (newHand[i].suit === tile.suit && newHand[i].value === tile.value) {
-                newHand.splice(i, 1);
-                removed++;
-                if (removed === 2) break;
-            }
-        }
-
-        const fromPlayerId = mahjongState.pendingAction.fromPlayer;
-        const fromPlayerIndex = mahjongState.players.findIndex(p => p.id === fromPlayerId);
-
-        const newMeld: any = {
-            type: 'pong',
-            tiles: [tile, tile, tile],
-            fromPlayer: fromPlayerId
-        };
-
-        const newPlayers = [...mahjongState.players];
-        newPlayers[playerIndex] = { ...player, hand: sortHand(newHand), melds: [...(player.melds || []), newMeld] };
-
-        // Remove from fromPlayer's discarded list
-        if (fromPlayerIndex !== -1) {
-            const fromP = newPlayers[fromPlayerIndex];
-            const newDiscarded = (fromP.discarded || []).filter(t => t.id !== tile.id);
-            newPlayers[fromPlayerIndex] = { ...fromP, discarded: newDiscarded };
-        }
-
-        await update(ref(db, `games/${currentGameId}`), {
-            players: newPlayers,
-            pendingAction: null,
-            currentTurn: playerId,
-            lastDrawnTileId: null,
-            discardedTiles: (mahjongState.discardedTiles || []).filter((t: any) => t.id !== tile.id)
-        });
-    };
-
-    const performPong = () => user && performPongForPlayer(user.id);
-
-    const performKongForPlayer = async (playerId: string, tile?: MahjongTile) => {
-
-        if (!mahjongState || !currentGameId) return;
-        const targetTile = tile || (mahjongState.pendingAction?.tile);
-        if (!targetTile) return;
-
-        const playerIndex = mahjongState.players.findIndex(p => p.id === playerId);
-        const player = mahjongState.players[playerIndex];
-
-        const newHand = [...(player.hand || [])];
-        let removed = 0;
-        for (let i = newHand.length - 1; i >= 0; i--) {
-            if (newHand[i].suit === targetTile.suit && newHand[i].value === targetTile.value) {
-                newHand.splice(i, 1);
-                removed++;
-                if (removed === 3) break;
-            }
-        }
-
-        const fromPlayerId = mahjongState.pendingAction?.fromPlayer || playerId;
-        const fromPlayerIndex = mahjongState.players.findIndex(p => p.id === fromPlayerId);
-
-        const newMeld: any = {
-            type: 'kong',
-            tiles: [targetTile, targetTile, targetTile, targetTile],
-            fromPlayer: fromPlayerId
-        };
-
-        const newPlayers = [...mahjongState.players];
-        newPlayers[playerIndex] = { ...player, hand: sortHand(newHand), melds: [...(player.melds || []), newMeld] };
-
-        // Remove from fromPlayer's discarded list (if it was from a discard)
-        if (mahjongState.pendingAction && fromPlayerIndex !== -1) {
-            const fromP = newPlayers[fromPlayerIndex];
-            const newDiscarded = (fromP.discarded || []).filter(t => t.id !== targetTile.id);
-            newPlayers[fromPlayerIndex] = { ...fromP, discarded: newDiscarded };
-        }
-
-        const updateData: any = {
-            players: newPlayers,
-            pendingAction: null,
-            currentTurn: playerId,
-            discardedTiles: (mahjongState.discardedTiles || []).filter((t: any) => t.id !== targetTile.id)
-        };
-
-        if (mahjongState.wall.length > 0) {
-            const newWall = [...mahjongState.wall];
-            // Taiwan 16-tile Mahjong: Kong补牌 (Replacement) is taken from the "tail" of the dead wall
-            // If pop() is head, shift() is tail.
-            const replacementTile = newWall.shift();
-            if (replacementTile) {
-                newPlayers[playerIndex].hand = sortHand([...newPlayers[playerIndex].hand, replacementTile]);
-                await update(ref(db, `games/${currentGameId}`), {
-                    ...updateData,
-                    wall: newWall,
-                    wallCount: newWall.length,
-                    lastDrawnTileId: replacementTile.id,
-                    isKongDraw: true
-                });
-                return;
-            }
-        }
-
-        await update(ref(db, `games/${currentGameId}`), {
-            ...updateData,
-            lastDrawnTileId: null
-        });
-    };
-
-    const performKong = () => user && performKongForPlayer(user.id);
-
-    const performChiForPlayer = async (playerId: string, tile?: MahjongTile) => {
-
-        if (!mahjongState || !currentGameId) return;
-        const targetTile = tile || (mahjongState.pendingAction?.tile);
-        if (!targetTile) return;
-
-        const playerIndex = mahjongState.players.findIndex(p => p.id === playerId);
-        const player = mahjongState.players[playerIndex];
-
-        const chiOptions = findChiTiles(player.hand || [], targetTile);
-        if (chiOptions.length === 0) return;
-
-        const tilesToUse = chiOptions[0];
-        const newHand = [...(player.hand || [])];
-        for (const t of tilesToUse) {
-            const idx = newHand.findIndex(h => h.id === t.id);
-            if (idx !== -1) newHand.splice(idx, 1);
-        }
-
-        const fromPlayerId = mahjongState.pendingAction?.fromPlayer || '';
-        const fromPlayerIndex = mahjongState.players.findIndex(p => p.id === fromPlayerId);
-
-        const newMeld: any = {
-            type: 'chow',
-            tiles: sortHand([...tilesToUse, targetTile]),
-            fromPlayer: fromPlayerId
-        };
-
-        const newPlayers = [...mahjongState.players];
-        newPlayers[playerIndex] = { ...player, hand: sortHand(newHand), melds: [...(player.melds || []), newMeld] };
-
-        // Remove from fromPlayer's discarded list
-        if (fromPlayerIndex !== -1) {
-            const fromP = newPlayers[fromPlayerIndex];
-            const newDiscarded = (fromP.discarded || []).filter(t => t.id !== targetTile.id);
-            newPlayers[fromPlayerIndex] = { ...fromP, discarded: newDiscarded };
-        }
-
-        await update(ref(db, `games/${currentGameId}`), {
-            players: newPlayers,
-            pendingAction: null,
-            currentTurn: playerId,
-            lastDrawnTileId: null,
-            discardedTiles: (mahjongState.discardedTiles || []).filter((t: any) => t.id !== targetTile.id)
-        });
-    };
-
-    const performChi = () => user && performChiForPlayer(user.id);
-
-    const skipActionForPlayer = async (playerId: string) => {
-        if (!mahjongState || !currentGameId || !mahjongState.pendingAction) return;
-
-        const pa = mahjongState.pendingAction;
-        const discarderId = pa.fromPlayer;
-        const discarderIndex = mahjongState.players.findIndex(p => p.id === discarderId);
-
-        const remainingActions = pa.actions.filter(a => a.playerId !== playerId);
-
-        if (remainingActions.length === 0) {
-            // No more actions
-            if (pa.fromPlayer === playerId) {
-                // Self-draw (Zimo) skip: Stay in turn to discard
-                await update(ref(db, `games/${currentGameId}`), {
-                    pendingAction: null
-                });
-            } else {
-                // Claim skip: advance to next player's draw
-                const nextPlayerId = mahjongState.players[(discarderIndex + 1) % 4].id;
-                await update(ref(db, `games/${currentGameId}`), {
-                    pendingAction: null,
-                    currentTurn: nextPlayerId
-                });
-            }
-        } else {
-            // Pick next priority actor
-            const getScore = (a: any) => { if (a.canHu) return 3; if (a.canPong || a.canKong) return 2; if (a.canChi) return 1; return 0; };
-            const maxRem = Math.max(...remainingActions.map(getScore));
-            const bestPlayers = remainingActions.filter(a => getScore(a) === maxRem);
-
-            let nextActorId = bestPlayers[0].playerId;
-            if (maxRem === 3) {
-                bestPlayers.sort((a, b) => {
-                    const idxA = mahjongState.players.findIndex(p => p.id === a.playerId);
-                    const idxB = mahjongState.players.findIndex(p => p.id === b.playerId);
-                    return ((idxA - discarderIndex + 4) % 4) - ((idxB - discarderIndex + 4) % 4);
-                });
-                nextActorId = bestPlayers[0].playerId;
-            }
-            await update(ref(db, `games/${currentGameId}/pendingAction`), {
-                targetPlayers: [nextActorId],
-                actions: remainingActions
-            });
-        }
-    };
-
-    const skipAction = () => user && skipActionForPlayer(user.id);
-
-
-
-
-    const startNextRound = async () => {
-        if (!mahjongState || !currentGameId || !currentRoom || !user) return;
-        if (mahjongState.gameStatus !== 'ended') return;
-        if (currentRoom.hostId !== user.id) return; // Only host starts next round
-
-        const currentDealerId = mahjongState.players[mahjongState.dealer]?.id;
-        const dealerWon = mahjongState.winner === currentDealerId;
-        const isDraw = mahjongState.endReason === 'exhaustive_draw';
-        const isLianZhuang = dealerWon || isDraw;
-
-        let nextDealer = mahjongState.dealer;
-        let nextRound = mahjongState.round || 1;
-        let nextLianZhuangCount = (mahjongState.lianZhuangCount || 0);
-
-        if (isLianZhuang) {
-            nextLianZhuangCount += 1;
-        } else {
-            nextDealer = (mahjongState.dealer + 1) % 4;
-            nextRound += 1;
-            nextLianZhuangCount = 0;
-        }
-
-        const totalRounds = mahjongState.totalRounds || 16;
-
-        if (nextRound > totalRounds) {
-            // All rounds complete
-            return;
-        }
-
-        // Prevailing wind changes every 4 successful rounds (dealer passes)
-        const nextPrevailingWind = Math.floor((nextRound - 1) / 4) % 4;
-
-        // Re-deal tiles
-        const tiles = shuffleTiles(initializeMahjongDeck());
-        const { hands, wall } = dealTiles(tiles);
-
-        // Preserve scores, rotate winds based on new dealer
-        const newPlayers: MahjongPlayer[] = mahjongState.players.map((p, index) => ({
-            id: p.id,
-            name: p.name,
-            wind: (index - nextDealer + 4) % 4, // wind relative to dealer
-            hand: hands[index],
-            melds: [],
-            discarded: [],
-            score: p.score // keep accumulated score
-        }));
-
-        const newRoundState: MahjongGameState = {
-            players: newPlayers,
-            wall,
-            wallCount: wall.length,
-            currentTurn: newPlayers[nextDealer].id, // Dealer starts
-            dice: [1, 1, 1],
-            prevailingWind: nextPrevailingWind,
-            dealer: nextDealer,
-            gameStatus: 'playing',
-            round: nextRound,
-            totalRounds,
-            discardedTiles: [],
-            lianZhuangCount: nextLianZhuangCount
-        };
-
-        await set(ref(db, `games/${currentGameId}`), newRoundState);
-        await update(ref(db, `rooms/${currentRoom.id}`), { status: 'playing' });
-    };
-
     return {
         user,
         leaderboard,
@@ -2011,14 +1200,9 @@ export const useFirebase = (initialUserId: string | null) => {
         clearGames,
         clearUsers,
         clearStats,
-        drawMahjongTile,
-        discardMahjongTile,
-        performChi,
-        performPong,
-        performKong,
-        performHu,
-        skipAction,
-        startNextRound,
+        currentGameId,
+        restartMahjongMatch,
+        leaveMahjongMatch,
         toggleReady,
         playBigTwoCards,
         passBigTwoTurn

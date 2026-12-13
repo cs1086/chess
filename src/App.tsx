@@ -5,8 +5,7 @@ import { Auth } from './components/Auth/Auth';
 import { Lobby } from './components/Home/Lobby';
 import { RoomWaiting } from './components/Room/RoomWaiting';
 import { Game } from './components/Game/Game';
-import { MahjongBoard } from './components/Mahjong/MahjongBoard';
-import { MahjongResult } from './components/Mahjong/MahjongResult';
+import { MahjongGame } from './components/Mahjong/MahjongGame';
 import { BigTwoBoard } from './components/BigTwo/BigTwoBoard';
 import { BigTwoResult } from './components/BigTwo/BigTwoResult';
 
@@ -38,13 +37,9 @@ const App: React.FC = () => {
     clearGames,
     clearUsers,
     clearStats,
-    discardMahjongTile,
-    performChi,
-    performPong,
-    performKong,
-    performHu,
-    skipAction,
-    startNextRound,
+    currentGameId,
+    restartMahjongMatch,
+    leaveMahjongMatch,
     toggleReady,
     playBigTwoCards,
     passBigTwoTurn
@@ -78,29 +73,20 @@ const App: React.FC = () => {
           onExit={exitGame}
         />
       );
-    } else if (currentRoom.gameType === 'mahjong' && mahjongState) {
+    } else if (currentRoom.gameType === 'mahjong' && mahjongState && currentGameId) {
       return (
-        <div className="h-screen w-screen bg-[#1a120b] flex items-center justify-center overflow-hidden">
-          <MahjongBoard
-            gameState={mahjongState}
-            currentUserId={user.id}
-            onDiscard={(tile) => discardMahjongTile(tile.id)}
-            onPong={performPong}
-            onKong={performKong}
-            onChi={performChi}
-            onHu={performHu}
-            onSkip={skipAction}
-            onExit={exitGame}
-          />
-          {mahjongState.gameStatus === 'ended' && (
-            <MahjongResult
-              gameState={mahjongState}
-              onNextRound={startNextRound}
-              onExit={exitGame}
-              isHost={currentRoom.hostId === user.id}
-            />
-          )}
-        </div>
+        <MahjongGame
+          key={currentGameId}
+          state={mahjongState}
+          gameId={currentGameId}
+          roomId={currentRoom.id}
+          hostId={currentRoom.hostId}
+          userId={user.id}
+          presentIds={(currentRoom.players || []).map(p => p.id)}
+          onLeave={leaveMahjongMatch}
+          onRestart={restartMahjongMatch}
+          onBackToRoom={exitGame}
+        />
       );
     } else if (currentRoom.gameType === 'big_two' && bigTwoState) {
       return (

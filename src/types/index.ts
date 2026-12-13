@@ -109,29 +109,75 @@ export interface Room {
 
 // --- Mahjong Types ---
 
-export type MahjongSuit = 'wan' | 'tong' | 'tiao' | 'wind' | 'dragon';
+/** flower 花牌：1 春 2 夏 3 秋 4 冬 5 梅 6 蘭 7 竹 8 菊 */
+export type MahjongSuit = 'wan' | 'tong' | 'tiao' | 'wind' | 'dragon' | 'flower';
 
 export interface MahjongTile {
   id: string;
   suit: MahjongSuit;
-  value: number; // 1-9 (Suits), 1-4 (Wind: E,S,W,N), 1-3 (Dragon: Red, Green, White)
+  value: number; // 萬筒條 1-9；風 1-4（東南西北）；三元 1-3（中發白）；花 1-8
   index: number; // 0-143
 }
 
 export interface MahjongMeld {
-  type: 'pong' | 'kong' | 'chow' | 'eye';
+  type: 'pong' | 'kong' | 'chow';
   tiles: MahjongTile[];
-  fromPlayer?: string; // playerId
+  fromPlayer?: string; // 吃、碰、明槓：這張牌是誰打的
+  concealed?: boolean; // 暗槓
+  added?: boolean;     // 加槓（碰了之後自己摸到第四張）
 }
 
 export interface MahjongPlayer {
   id: string;
   name: string;
-  wind: number; // 0:East, 1:South, 2:West, 3:North (Seat)
+  wind: number; // 門風 0 東 1 南 2 西 3 北
   hand: MahjongTile[];
   melds: MahjongMeld[];
   discarded: MahjongTile[];
+  flowers: MahjongTile[]; // 補花亮出來的花牌
   score: number;
+  discardCount?: number; // 這一局打出過幾張牌（判斷天胡、地胡、人胡）
+  auto?: boolean;        // 托管：由電腦代打
+  timeouts?: number;     // 連續超時的次數，太多次就自動托管
+}
+
+/** 等誰回應：discard 別人打的牌、self 自己摸到可以胡、robKong 別人加槓的那張牌 */
+export type MahjongClaimKind = 'discard' | 'self' | 'robKong';
+
+export interface MahjongClaimOption {
+  playerId: string;
+  canChi?: boolean;
+  canPong?: boolean;
+  canKong?: boolean;
+  canHu?: boolean;
+}
+
+export type MahjongEventType =
+  | 'flower' | 'discard' | 'chi' | 'pong' | 'kong' | 'concealedKong' | 'addedKong'
+  | 'hu' | 'zimo' | 'robKong' | 'eightFlowers' | 'sevenRobOne' | 'exhaustiveDraw' | 'auto' | 'manual';
+
+/** 牌局裡發生的事（畫面用來播動畫和音效）；seq 一直遞增 */
+export interface MahjongEvent {
+  seq: number;
+  type: MahjongEventType;
+  player: string;
+  tiles?: MahjongTile[];
+}
+
+export interface MahjongScoreItem {
+  name: string;
+  fan: number;
+  description: string;
+}
+
+export interface MahjongScoring {
+  totalFan: number;
+  items: MahjongScoreItem[];
+  basePoints: number;   // 底
+  pointsPerFan: number; // 每台多少
+  totalPoints: number;  // 每一家要付的：底 + 台數 × 每台
+  // 閒家自摸時，莊家要多付莊家台、連莊台
+  dealerExtra?: { fan: number; points: number };
 }
 
 export interface MahjongGameState {
@@ -140,43 +186,53 @@ export interface MahjongGameState {
   wall: MahjongTile[];
   currentTurn: string; // playerId
   dice: number[];
-  prevailingWind: number; // 0:East, 1:South...
-  dealer: number; // seat index 0-3
+  prevailingWind: number; // 圈風 0 東 1 南 2 西 3 北
+  dealer: number; // 莊家的座位
   round: number;
-  totalRounds: number; // total rounds to play (e.g. 16)
+  totalRounds: number; // 一將的局數（3 人 12 局、4 人 16 局，連莊不算）
   gameStatus: 'waiting' | 'playing' | 'ended';
   endReason?: 'hu' | 'zimo' | 'exhaustive_draw'; // why this round ended
+  /** 特殊的胡法：搶槓、八仙過海、七搶一 */
+  winType?: 'robKong' | 'eightFlowers' | 'sevenRobOne';
   lastDiscard?: {
     tile: MahjongTile;
     player: string;
     timestamp: number;
   };
   winner?: string;
+  /** 放槍（付錢）的人；自摸、八仙過海時沒有 */
+  loser?: string;
   winningHand?: MahjongTile[];
+  winningTile?: MahjongTile;
+  roundDeltas?: number[]; // score change of this hand, aligned with players[]
   pendingAction?: {
+    kind?: MahjongClaimKind;
     tile: MahjongTile;
-    fromPlayer: string;
+    fromPlayer: string; // discard：打牌的人；self：自己；robKong：加槓的人
     targetPlayers: string[];
-    actions: {
-      playerId: string;
-      canChi?: boolean;
-      canPong?: boolean;
-      canKong?: boolean;
-      canHu?: boolean;
-    }[];
+    actions: MahjongClaimOption[];
+    /**
+     * 有人選了優先權比較低的動作（例如別家還能胡，他選碰）：先記下來，
+     * 等優先權更高的人都決定不要之後才執行
+     */
+    deferred?: { playerId: string; type: 'pong' | 'kong' | 'chi'; optionIndex?: number };
   };
-  scoringResult?: {
-    totalFan: number;
-    items: { name: string; fan: number; description: string }[];
-    basePoints: number;
-    totalPoints: number;
-  };
+  scoringResult?: MahjongScoring;
   isZimo?: boolean;
   isLastTile?: boolean;
+  /** 剛槓完或補完花、補了一張牌（這時自摸算槓上開花） */
   isKongDraw?: boolean;
   lastDrawnTileId?: string | null;
   discardedTiles?: MahjongTile[];
   lianZhuangCount?: number;
+  /** 這局有沒有人吃、碰、槓過（天胡、地胡、人胡要沒有） */
+  anyClaim?: boolean;
+  /** 過水：放棄胡牌的人，在自己再摸牌之前不能胡別人的牌 */
+  passedHu?: string[];
+  events?: MahjongEvent[];
+  eventSeq?: number;
+  /** 結算畫面已經按「下一局」的玩家 */
+  readyNext?: string[];
 }
 
 // --- Big Two Types ---
