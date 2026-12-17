@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import type { GameState, PieceColor } from '../../types';
+import type { GameState, PieceColor, UserProfile } from '../../types';
 import { Board } from '../Board/Board';
 import { Piece } from '../Piece/Piece';
 import { Timer, Flag, RefreshCw, Users } from 'lucide-react';
@@ -8,6 +8,8 @@ import { sortCapturedPieces } from '../../utils/gameLogic';
 interface GameProps {
     gameState: GameState;
     currentUserId: string;
+    /** 觀戰名單（記在房間裡） */
+    spectators?: UserProfile[];
     onMove: (from: number, to: number) => void;
     onFlip: (index: number) => void;
     onSurrender: () => void;
@@ -18,6 +20,7 @@ interface GameProps {
 export const Game: React.FC<GameProps> = ({
     gameState,
     currentUserId,
+    spectators: roomSpectators,
     onMove,
     onFlip,
     onSurrender,
@@ -135,7 +138,7 @@ export const Game: React.FC<GameProps> = ({
     };
 
     const SpectatorList = () => {
-        const spectators = gameState.spectators || [];
+        const spectators = roomSpectators ?? gameState.spectators ?? [];
         return (
             <div className="bg-black/20 rounded-xl p-4 border border-white/5 w-full mt-4">
                 <div className="flex items-center gap-2 mb-3 text-orange-500/80">
@@ -238,7 +241,7 @@ export const Game: React.FC<GameProps> = ({
                                             onClick={onExit}
                                             className="w-full py-3 bg-gray-800 hover:bg-gray-700 text-gray-400 rounded-2xl font-medium transition-all"
                                         >
-                                            回聊天室
+                                            {isSpectator ? '離開觀戰' : '回房間'}
                                         </button>
                                     </div>
                                 </div>

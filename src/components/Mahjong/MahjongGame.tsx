@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, DoorOpen, Hand, Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
 import type { MahjongEvent, MahjongGameState } from '../../types';
 import { useMahjongController } from '../../hooks/useMahjongController';
+import { useStageScale } from '../../hooks/useStageScale';
 import {
     countVisibleKinds, getChiOptions, getDiscardHints, getNextRoundInfo, getPendingActorId, getPlayerTileState,
     getSelfKongOptions, getWaitInfo, pendingKind, type WaitInfo
@@ -13,7 +14,7 @@ import { Callouts, type Callout, type CalloutTone } from './Callouts';
 import { CenterConsole } from './CenterConsole';
 import { MahjongResult } from './MahjongResult';
 import { MahjongRules } from './MahjongRules';
-import { useModalKeys } from './useModalKeys';
+import { LeaveDialog } from './LeaveDialog';
 import { MahjongTile } from './MahjongTile';
 import { MyHand } from './MyHand';
 import { FitBox, Flowers, Melds, OpponentHand, River, SeatPanel } from './TableParts';
@@ -26,6 +27,8 @@ interface MahjongGameProps {
     roomId: string;
     hostId: string;
     userId: string;
+    /** 不在房間的玩家名單裡（例如中途離開後回來觀戰）：就算牌局裡有他的位子，也只能看 */
+    spectating?: boolean;
     /** 還在房間裡的玩家 */
     presentIds: string[];
     onLeave: () => void;
@@ -33,8 +36,6 @@ interface MahjongGameProps {
     onBackToRoom: () => void;
 }
 
-const STAGE_W = 1280;
-const STAGE_H = 720;
 const ORDER_4: SeatPos[] = ['bottom', 'right', 'top', 'left'];
 const ORDER_3: SeatPos[] = ['bottom', 'right', 'left'];
 const DEFERRED_LABEL = { pong: '碰', kong: '槓', chi: '吃' } as const;
@@ -85,26 +86,8 @@ const EVENT_STYLE: Partial<Record<MahjongEvent['type'], { text: string; tone: Ca
     auto: { text: '托管', tone: 'gray', size: 'small', sound: 'select' },
 };
 
-function measureStage() {
-    return {
-        scale: Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H),
-        portrait: window.innerHeight > window.innerWidth * 1.05,
-    };
-}
-
-/** 牌桌固定 1280×720，依視窗大小等比例縮放 */
-function useStageScale() {
-    const [size, setSize] = useState(measureStage);
-    useEffect(() => {
-        const update = () => setSize(measureStage());
-        window.addEventListener('resize', update);
-        return () => window.removeEventListener('resize', update);
-    }, []);
-    return size;
-}
-
-export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, userId, presentIds, onLeave, onRestart, onBackToRoom }) => {
-    const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, userId, presentIds });
+export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, userId, spectating = false, presentIds, onLeave, onRestart, onBackToRoom }) => {
+    const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, userId: spectating ? undefined : userId, presentIds });
     const { scale, portrait } = useStageScale();
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
@@ -119,7 +102,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
     const [focusKind, setFocusKind] = useState<number | null>(null);
 
     const n = state.players.length;
-    const mySeat = state.players.findIndex(p => p.id === userId);
+    const mySeat = spectating ? -1 : state.players.findIndex(p => p.id === userId);
     const spectator = mySeat < 0;
     const viewSeat = spectator ? 0 : mySeat;
     const me = spectator ? null : state.players[mySeat];
@@ -427,27 +410,3 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
         </div>
     );
 };
-
-interface LeaveDialogProps {
-    title: string;
-    text: string;
-    stayLabel: string;
-    onStay: () => void;
-    onLeave: () => void;
-}
-
-function LeaveDialog({ title, text, stayLabel, onStay, onLeave }: LeaveDialogProps) {
-    useModalKeys(onStay);
-    return (
-        <div className="absolute inset-0 z-[60] bg-black/60 grid place-items-center mj-fade-in" onClick={onStay}>
-            <div className="mj-panel mj-pop rounded-2xl p-6 w-[420px] text-center" onClick={e => e.stopPropagation()}>
-                <div className="text-[22px] font-black text-[#ffe7a8] mb-2">{title}</div>
-                <p className="text-[15px] text-[#e9dcc0] leading-relaxed mb-5">{text}</p>
-                <div className="flex gap-3 justify-center">
-                    <button className="mj-btn mj-btn-pass h-11 px-6 text-[16px]" onClick={onStay}>{stayLabel}</button>
-                    <button className="mj-btn mj-btn-hu h-11 px-6 text-[16px]" onClick={onLeave}>離開</button>
-                </div>
-            </div>
-        </div>
-    );
-}

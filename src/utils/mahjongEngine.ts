@@ -6,6 +6,7 @@ import {
     initializeMahjongDeck, isFlower, kindFromIndex, kindIndex, sameKind, shuffleTiles, sortHand
 } from './mahjongLogic';
 import { calculateFlowerWinScore, calculateScore, type ScoringResult } from './mahjongScoring';
+import { asNumber, asRecord, toArray, toFirebaseValue, type Raw } from './firebaseValue';
 
 /*
  * 台灣十六張麻將的狀態轉換。
@@ -1079,17 +1080,6 @@ export function markActive(state: MahjongGameState, playerId: string): MahjongGa
 
 // ---------- Firebase helpers ----------
 
-type Raw = Record<string, unknown>;
-const asRecord = (v: unknown): Raw => (v !== null && typeof v === 'object' ? (v as Raw) : {});
-const asNumber = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-
-/** Firebase 會把陣列存成物件、把空陣列整個刪掉：讀回來時一律轉回陣列 */
-function toArray<T>(value: unknown): T[] {
-    if (Array.isArray(value)) return value.filter(v => v !== null && v !== undefined) as T[];
-    if (value !== null && typeof value === 'object') return Object.values(value as Record<string, T>);
-    return [];
-}
-
 /** 把 Firebase 讀到的原始資料整理成完整的 MahjongGameState */
 export function normalizeMahjongState(raw: unknown): MahjongGameState {
     const data = asRecord(raw);
@@ -1140,17 +1130,7 @@ export function normalizeMahjongState(raw: unknown): MahjongGameState {
 }
 
 /** Firebase 不接受 undefined：拿掉物件裡值是 undefined 的欄位 */
-export function toFirebaseValue<T>(value: T): T {
-    if (Array.isArray(value)) return value.map(v => (v === undefined ? null : toFirebaseValue(v))) as T;
-    if (value !== null && typeof value === 'object') {
-        const out: Raw = {};
-        for (const [k, v] of Object.entries(value)) {
-            if (v !== undefined) out[k] = toFirebaseValue(v);
-        }
-        return out as T;
-    }
-    return value;
-}
+export { toFirebaseValue };
 
 /** 只寫有變動的欄位；變成 undefined 的欄位寫 null（Firebase 會刪掉） */
 export function toFirebasePatch(prev: MahjongGameState, next: MahjongGameState): Raw {

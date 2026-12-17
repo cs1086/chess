@@ -1,20 +1,29 @@
 
-import { useState, useEffect, useRef } from 'react';
-import { ref, set, onValue, push, update, remove, onDisconnect, increment, runTransaction } from 'firebase/database';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { ref, set, onValue, push, update, remove, onDisconnect, increment, runTransaction, serverTimestamp } from 'firebase/database';
 import { db } from '../firebase/config';
-import type { UserProfile, ChatMessage, GameState, Room, GameType, MahjongGameState, Piece, BigTwoGameState, BigTwoPlayer, BigTwoPlay } from '../types';
+import type { UserProfile, ChatMessage, GameState, Room, GameType, MahjongGameState, Piece, BigTwoGameState } from '../types';
 import { initializeBoard, canCapture, isValidMove, checkWinner } from '../utils/gameLogic';
 import { createMahjongGame, normalizeMahjongState, setAutoPlay, toFirebaseValue } from '../utils/mahjongEngine';
 import { commitMahjongAction } from './useMahjongController';
-import {
-    initializeBigTwoDeck, shuffleBigTwoDeck, dealBigTwoCards,
-    findClub3Holder, isValidPlay, detectHandType, botSelectCards
-} from '../utils/bigTwoLogic';
+import { createBigTwoGame, isLegacyBigTwo, isMatchOver as isBigTwoMatchOver, normalizeBigTwoState, setAutoPlay as setBigTwoAutoPlay } from '../utils/bigTwoEngine';
+import { commitBigTwoAction } from './useBigTwoController';
 import { GAME_CONFIGS } from '../utils/gameConfig';
+import { useRoomJanitor, awayFor, playersAwayFor, LOBBY_HIDE_MS, BIG_TWO_AWAY_MS, type UserMap } from './useRoomJanitor';
 
 const ADMIN_ID = 'mouse530';
 
 const generateSessionId = () => Math.random().toString(36).substring(2, 15);
+
+/** 等寫入完成，但最多等 ms 毫秒（離線時寫入會排隊、promise 不會結束） */
+const settle = (work: Promise<unknown>, ms = 1500) =>
+    Promise.race([work.catch(() => {}), new Promise(resolve => setTimeout(resolve, ms))]);
+
+/** 被別的裝置或分頁接手的分頁：記在 sessionStorage（只影響這個分頁），重新整理後顯示提示、不再連線 */
+export const SESSION_KICKED_KEY = 'chess_session_kicked';
+export const USER_ID_KEY = 'chess_userId';
+
+export interface Notice { id: number; text: string }
 
 /** Firebase 會把陣列存成物件：讀回來轉成陣列 */
 const toUserList = (v: unknown): UserProfile[] =>
@@ -50,6 +59,27 @@ export const useFirebase = (initialUserId: string | null) => {
     const [currentRoom, setCurrentRoom] = useState<Room | null>(null);
     const [isInLobby, setIsInLobby] = useState<boolean>(true);
 
+    // 線上狀態（大廳整理房間、大老二斷線代打用）
+    const [allUsers, setAllUsers] = useState<UserMap>({});
+    const [usersLoaded, setUsersLoaded] = useState(false);
+    const [roomsLoaded, setRoomsLoaded] = useState(false);
+    const [connected, setConnected] = useState(false);
+    const [serverOffset, setServerOffset] = useState(0);
+    const [clock, setClock] = useState(() => Date.now());
+    const [notice, setNotice] = useState<Notice | null>(null);
+    const notify = useCallback((text: string) => setNotice({ id: Date.now(), text }), []);
+    const clearNotice = useCallback(() => setNotice(null), []);
+    const currentGameIdRef = useRef<string | null>(null);
+    currentGameIdRef.current = currentGameId;
+    /** 自己正在離開的房間：房間監聽看到自己不在裡面時，不要誤報「被請出房間」 */
+    const leavingRoomRef = useRef<string | null>(null);
+    const lastRoomRef = useRef<string | null>(null);
+    const signingOutRef = useRef(false);
+
+    useEffect(() => {
+        const timer = setInterval(() => setClock(Date.now()), 5000);
+        return () => clearInterval(timer);
+    }, []);
 
     const isAdmin = initialUserId === ADMIN_ID;
 
@@ -58,8 +88,42 @@ export const useFirebase = (initialUserId: string | null) => {
         if (!initialUserId) return;
 
         const userRef = ref(db, `users/${initialUserId}`);
+        let isConnected = false;
+        let latest: UserProfile | null = null;
+        let kicked = false;
+
+        /**
+         * 這個帳號在別的裝置或分頁登入了：這個分頁停下來。
+         * 不清掉 localStorage 的登入 ID（同一台電腦的新分頁也用它），改在這個分頁記一個標記，重新整理後只顯示提示。
+         */
+        const kick = () => {
+            if (kicked) return;
+            kicked = true;
+            settle(onDisconnect(userRef).cancel()).then(() => {
+                sessionStorage.setItem(SESSION_KICKED_KEY, initialUserId);
+                window.location.reload();
+            });
+        };
+
+        /**
+         * 線上狀態自己修正：斷線重連後伺服器已經把自己標成離線；重新整理時舊分頁的離線紀錄也可能比較晚才寫進來。
+         * 帳號被別的裝置接手、那台還在線上就停下來；那台已經離線了就拿回來。
+         */
+        const heal = (u: UserProfile) => {
+            if (!isConnected || kicked || signingOutRef.current) return;
+            if (!isAdmin && u.sessionId && u.sessionId !== mySessionId) {
+                if (u.isOnline) kick();
+                else update(userRef, { isOnline: true, sessionId: mySessionId });
+                return;
+            }
+            if (u.isOnline !== true) update(userRef, { isOnline: true });
+        };
+
+        // 登入：這個分頁接手這個帳號（之前的分頁或裝置會看到 sessionId 變了而停下來）
+        update(userRef, { isOnline: true, sessionId: mySessionId });
+
         const unsubscribeUser = onValue(userRef, (snapshot) => {
-            // 新帳號：下面的 update(isOnline, sessionId) 會比這裡先寫進去，
+            // 新帳號：上面的 update(isOnline, sessionId) 會比這裡先寫進去，
             // 所以看到的資料「存在」卻少了戰績等欄位。只補缺的欄位，不動已有的戰績。
             const stored = (snapshot.val() ?? {}) as Partial<UserProfile>;
             const defaults: UserProfile = {
@@ -79,100 +143,136 @@ export const useFirebase = (initialUserId: string | null) => {
                 Object.entries(defaults).filter(([key]) => stored[key as keyof UserProfile] === undefined)
             );
             if (Object.keys(missing).length > 0) {
-                update(userRef, missing); // 補好之後會再收到一次完整的資料
-            } else {
-                const userData = snapshot.val() as UserProfile;
-                if (!isAdmin && userData.sessionId && userData.sessionId !== mySessionId && userData.isOnline) {
-                    alert('您的帳號已在其他地方登入。您將被強制登出。');
-                    localStorage.removeItem('chess_userId');
-                    window.location.reload();
-                    return;
-                }
-                setUser({
-                    ...userData,
-                    id: initialUserId,
-                    name: userData.name || initialUserId
-                });
+                if (!kicked && !signingOutRef.current) update(userRef, missing); // 補好之後會再收到一次完整的資料
+                return;
+            }
+            const userData = snapshot.val() as UserProfile;
+            latest = userData;
+            if (!isAdmin && userData.sessionId && userData.sessionId !== mySessionId && userData.isOnline) {
+                kick();
+                return;
+            }
+            heal(userData);
+            setUser({
+                ...userData,
+                id: initialUserId,
+                name: userData.name || initialUserId
+            });
 
-                // If user has an active game, restore it
-                if (!isAdmin && userData.activeGameId && !currentGameId) {
-                    setCurrentGameId(userData.activeGameId);
-                    setIsInLobby(false);
-                }
+            // 有進行中的牌局：重新整理或從別的裝置登入時接回去
+            if (!isAdmin && userData.activeGameId && !currentGameIdRef.current) {
+                setCurrentGameId(userData.activeGameId);
+                setIsInLobby(false);
             }
         });
 
-        const statusRef = ref(db, `users/${initialUserId}`);
-        update(statusRef, {
-            isOnline: true,
-            sessionId: mySessionId
+        // 每次連上（包括斷線重連）都重新登記：連線中斷時由伺服器把自己標成離線、記下離線時間
+        const unsubscribeConnected = onValue(ref(db, '.info/connected'), (snapshot) => {
+            isConnected = snapshot.val() === true;
+            setConnected(isConnected);
+            if (!isConnected || kicked || signingOutRef.current) return;
+            onDisconnect(userRef).update({ isOnline: false, lastOnline: serverTimestamp() });
+            if (latest) heal(latest);
         });
-        onDisconnect(statusRef).update({
-            isOnline: false,
-            lastOnline: Date.now()
+        const unsubscribeOffset = onValue(ref(db, '.info/serverTimeOffset'), (snapshot) => {
+            setServerOffset(Number(snapshot.val()) || 0);
         });
 
-        // Listen for all users (Leaderboard)
+        // Listen for all users (Leaderboard + 線上狀態)
         const allUsersRef = ref(db, 'users');
         const unsubscribeAllUsers = onValue(allUsersRef, (snapshot) => {
-            const data = snapshot.val();
-            if (data) {
-                const users = Object.entries(data).map(([key, value]) => {
-                    const val = value as UserProfile;
-                    return { ...val, id: key };
-                });
-                setLeaderboard(users.filter(u => u.id !== ADMIN_ID && (u.wins + u.losses > 0)).sort((a, b) => {
-                    if (b.wins !== a.wins) return b.wins - a.wins;
-                    return 0; // Simplified sort
-                }).slice(0, 10));
-            }
+            const data = (snapshot.val() || {}) as Record<string, UserProfile>;
+            const users = Object.entries(data).map(([key, value]) => ({ ...value, id: key }));
+            setAllUsers(Object.fromEntries(users.map(u => [u.id, { isOnline: u.isOnline, lastOnline: u.lastOnline }])));
+            setUsersLoaded(true);
+            setLeaderboard(users.filter(u => u.id !== ADMIN_ID && (u.wins + u.losses > 0)).sort((a, b) => {
+                if (b.wins !== a.wins) return b.wins - a.wins;
+                return 0; // Simplified sort
+            }).slice(0, 10));
         });
 
         return () => {
             unsubscribeUser();
+            unsubscribeConnected();
+            unsubscribeOffset();
             unsubscribeAllUsers();
         };
-    }, [initialUserId, mySessionId, isAdmin, currentGameId]);
+    }, [initialUserId, mySessionId, isAdmin]);
+
+    /** 登出：先取消斷線紀錄、標成離線，再回到登入畫面 */
+    const logout = async () => {
+        signingOutRef.current = true;
+        if (initialUserId) {
+            const userRef = ref(db, `users/${initialUserId}`);
+            await settle(onDisconnect(userRef).cancel());
+            await settle(update(userRef, { isOnline: false, lastOnline: serverTimestamp() }));
+        }
+        localStorage.removeItem(USER_ID_KEY);
+        sessionStorage.removeItem(SESSION_KICKED_KEY);
+        window.location.reload();
+    };
 
     // --- Room & Lobby Management ---
 
     // Listen for Rooms
     useEffect(() => {
         if (!user) return;
+        const myId = user.id;
         const roomsRef = ref(db, 'rooms');
         const unsubscribeRooms = onValue(roomsRef, (snapshot) => {
             const data = snapshot.val();
-            if (data) {
-                const roomList = (Object.values(data) as any[]).map(r => ({
-                    ...r,
-                    players: (Array.isArray(r.players) ? r.players.filter(Boolean) : (r.players ? Object.values(r.players) : [])) as UserProfile[],
-                    spectators: (Array.isArray(r.spectators) ? r.spectators.filter(Boolean) : (r.spectators ? Object.values(r.spectators) : [])) as UserProfile[]
-                })) as Room[];
-                setRooms(roomList);
+            const roomList = (data ? (Object.values(data) as any[]) : []).map(r => ({
+                ...r,
+                players: toUserList(r.players),
+                spectators: toUserList(r.spectators)
+            })) as Room[];
+            setRooms(roomList);
+            setRoomsLoaded(true);
 
-                // Update current room if user is in one
-                if (user.id) {
-                    const myRoom = roomList.find(r =>
-                        r.players.some(p => p.id === user.id) ||
-                        r.spectators.some(s => s.id === user.id)
-                    );
-                    setCurrentRoom(myRoom || null);
-                    if (myRoom) {
-                        setIsInLobby(false);
-                        // Sync game ID if room is playing
-                        if (myRoom.activeGameId && currentGameId !== myRoom.activeGameId) {
-                            setCurrentGameId(myRoom.activeGameId);
-                        }
-                    }
+            const myRoom = roomList.find(r =>
+                r.players.some(p => p.id === myId) ||
+                r.spectators.some(s => s.id === myId)
+            ) || null;
+
+            // 自己不在原本的房間了、也不是自己按離開的：告訴玩家發生了什麼事
+            const before = lastRoomRef.current;
+            if (!myRoom && before && leavingRoomRef.current !== before) {
+                const still = roomList.find(r => r.id === before);
+                notify(!still ? '房間已經關閉' : still.kicked?.[myId] ? '你已被房主請出房間' : '你離線太久，已被移出房間');
+            }
+            lastRoomRef.current = myRoom?.id ?? null;
+            if (myRoom) leavingRoomRef.current = null;
+
+            setCurrentRoom(myRoom);
+            if (myRoom) {
+                setIsInLobby(false);
+                // Sync game ID if room is playing
+                if (myRoom.activeGameId && currentGameIdRef.current !== myRoom.activeGameId) {
+                    setCurrentGameId(myRoom.activeGameId);
                 }
-            } else {
-                setRooms([]);
-                setCurrentRoom(null);
+            } else if (before) {
+                setIsInLobby(true);
             }
         });
 
         return () => unsubscribeRooms();
-    }, [user?.id]);
+    }, [user?.id, notify]);
+
+    // 不在任何房間卻還記著進行中的牌局（例如房間已經被整理掉）：清掉，免得下次登入又接回不存在的牌局
+    useEffect(() => {
+        if (!roomsLoaded || !user || currentRoom || isAdmin) return;
+        if (user.activeGameId) update(ref(db, `users/${user.id}`), { activeGameId: null });
+        if (currentGameId) setCurrentGameId(null);
+    }, [roomsLoaded, user, currentRoom, currentGameId, isAdmin]);
+
+    // 大廳整理：房主離線換人、移出離線太久的人、刪掉沒有人的房間
+    useRoomJanitor({ rooms, users: allUsers, enabled: usersLoaded && roomsLoaded && connected && !!user, serverOffset });
+
+    /** 大廳顯示的房間：遊戲中、但玩家全部離線一陣子的房間不顯示（等著被整理掉） */
+    const lobbyRooms = useMemo(() => {
+        const now = clock + serverOffset;
+        return rooms.filter(r => r.status === 'waiting' || playersAwayFor(r, allUsers, now) < LOBBY_HIDE_MS);
+    }, [rooms, allUsers, clock, serverOffset]);
 
     const createRoom = async (gameType: GameType, password?: string, allowSpectators: boolean = true, fillWithBots: boolean = false) => {
         if (!user) return;
@@ -206,7 +306,7 @@ export const useFirebase = (initialUserId: string | null) => {
             await set(ref(db, `rooms/${newRoomId}`), newRoom);
         } catch (error) {
             console.error(error);
-            alert('建立房間失敗，請稍後再試');
+            notify('建立房間失敗，請稍後再試');
             // Revert if failed
             setIsInLobby(true);
             setCurrentRoom(null);
@@ -216,17 +316,19 @@ export const useFirebase = (initialUserId: string | null) => {
     const joinRoom = async (roomId: string, password?: string) => {
         if (!user) return;
         const room = rooms.find(r => r.id === roomId);
-        if (!room) { alert('房間不存在'); return; }
+        if (!room) { notify('房間不存在'); return; }
 
-        if (room.password && room.password !== password) {
-            alert('密碼錯誤');
+        // 已經在房間裡觀戰的人坐下來玩：不用再輸入密碼
+        const alreadyInside = room.spectators.some(sp => sp.id === user.id);
+        if (room.password && room.password !== password && !alreadyInside) {
+            notify('密碼錯誤');
             return;
         }
 
         // 遊戲進行中（大廳顯示「觀戰」）：進去觀戰，不要變成沒有位子的玩家
-        if (room.status === 'playing') {
+        if (room.status !== 'waiting') {
             if (room.allowSpectators) await joinSpectateRoom(roomId);
-            else alert('遊戲進行中');
+            else notify('遊戲進行中');
             return;
         }
 
@@ -236,17 +338,19 @@ export const useFirebase = (initialUserId: string | null) => {
             if (r.players.some(p => p.id === user.id)) { outcome = 'joined'; return undefined; }
             if (r.players.length >= r.maxPlayers) { outcome = 'full'; return undefined; }
             outcome = 'joined';
-            return { ...r, players: [...r.players, user], spectators: r.spectators.filter(sp => sp.id !== user.id) };
+            const kicked = { ...(r.kicked || {}) };
+            delete kicked[user.id];
+            return { ...r, players: [...r.players, user], spectators: r.spectators.filter(sp => sp.id !== user.id), kicked };
         });
         if (!result) return; // 寫入失敗（錯誤已記錄）
-        if (!result.snapshot.exists()) { alert('房間不存在'); return; }
+        if (!result.snapshot.exists()) { notify('房間不存在'); return; }
         if (outcome === 'full') {
             // If full, try generic spectate if allowed
             if (room.allowSpectators) {
                 await joinSpectateRoom(roomId);
                 return;
             }
-            alert('房間已滿');
+            notify('房間已滿');
             return;
         }
         setIsInLobby(false);
@@ -254,14 +358,20 @@ export const useFirebase = (initialUserId: string | null) => {
 
     const joinSpectateRoom = async (roomId: string) => {
         if (!user) return;
-        const result = await changeRoom(roomId, r => (
-            r.spectators.some(sp => sp.id === user.id) ? undefined : { ...r, spectators: [...r.spectators, user] }
-        ));
+        let refused = false;
+        const result = await changeRoom(roomId, r => {
+            if (r.spectators.some(sp => sp.id === user.id) || r.players.some(p => p.id === user.id)) return undefined;
+            if (!r.allowSpectators) { refused = true; return undefined; }
+            return { ...r, spectators: [...r.spectators, user] };
+        });
+        if (refused) { notify('這個房間不開放觀戰'); return; }
         if (result?.snapshot.exists()) setIsInLobby(false); // 房間已經不在了：留在大廳
+        else if (result) notify('房間不存在');
     }
 
     const leaveRoom = async () => {
         if (!user || !currentRoom) return;
+        leavingRoomRef.current = currentRoom.id;
 
         await changeRoom(currentRoom.id, r => {
             const players = r.players.filter(p => p.id !== user.id);
@@ -283,6 +393,7 @@ export const useFirebase = (initialUserId: string | null) => {
             ...r,
             players: r.players.filter(p => p.id !== userIdToKick),
             spectators: r.spectators.filter(sp => sp.id !== userIdToKick),
+            kicked: { ...(r.kicked || {}), [userIdToKick]: Date.now() }, // 讓被請出的人看到原因
         }));
     };
 
@@ -300,7 +411,7 @@ export const useFirebase = (initialUserId: string | null) => {
         // Check if all players (except host) are ready
         const allReady = currentRoom.players.every(p => p.id === user.id || p.isReady);
         if (!allReady) {
-            alert('尚有玩家未準備');
+            notify('尚有玩家未準備');
             return;
         }
 
@@ -331,7 +442,7 @@ export const useFirebase = (initialUserId: string | null) => {
         }
 
         if (activePlayers.length < currentRoom.minPlayers) {
-            alert(`人數不足，至少需要 ${currentRoom.minPlayers} 人 (含電腦)`);
+            notify(`人數不足，至少需要 ${currentRoom.minPlayers} 人 (含電腦)`);
             return;
         }
 
@@ -342,6 +453,7 @@ export const useFirebase = (initialUserId: string | null) => {
 
         let newGame: GameState | null = null;
         let newMahjongGame: MahjongGameState | null = null;
+        let newBigTwoGame: BigTwoGameState | null = null;
 
         if (currentRoom.gameType === 'chinese_dark_chess') {
             const initialBoard = initializeBoard();
@@ -373,41 +485,7 @@ export const useFirebase = (initialUserId: string | null) => {
         } else if (currentRoom.gameType === 'mahjong') {
             newMahjongGame = createMahjongGame(activePlayers.slice(0, 4).map(p => ({ id: p.id, name: p.name })));
         } else if (currentRoom.gameType === 'big_two') {
-            const deck = shuffleBigTwoDeck(initializeBigTwoDeck());
-            const hands = dealBigTwoCards(deck);
-            const starterIndex = findClub3Holder(hands);
-
-            const bigTwoPlayers: BigTwoPlayer[] = activePlayers.slice(0, 4).map((p, index) => ({
-                id: p.id,
-                name: p.name,
-                hand: hands[index],
-                cardCount: hands[index].length
-            }));
-
-            // Turn order starting from the club-3 holder
-            const turnOrder: string[] = [];
-            for (let i = 0; i < bigTwoPlayers.length; i++) {
-                turnOrder.push(bigTwoPlayers[(starterIndex + i) % bigTwoPlayers.length].id);
-            }
-
-            const newBigTwoGame: BigTwoGameState = {
-                players: bigTwoPlayers,
-                currentTurn: bigTwoPlayers[starterIndex].id,
-                turnOrder,
-                consecutivePasses: 0,
-                gameStatus: 'playing',
-                roundStarter: bigTwoPlayers[starterIndex].id
-            };
-
-            await set(ref(db, `games/${gameId}`), newBigTwoGame);
-            await update(ref(db, `rooms/${currentRoom.id}`), {
-                status: 'playing',
-                activeGameId: gameId
-            });
-            currentRoom.players.forEach(p => {
-                update(ref(db, `users/${p.id}`), { activeGameId: gameId });
-            });
-            setCurrentGameId(gameId);
+            newBigTwoGame = createBigTwoGame(activePlayers.slice(0, 4).map(p => ({ id: p.id, name: p.name })));
         } else {
             // Placeholder for other games
             // Create empty game state to satisfy types, but UI will handle "Not Implemented"
@@ -435,8 +513,18 @@ export const useFirebase = (initialUserId: string | null) => {
                 update(ref(db, `users/${p.id}`), { activeGameId: gameId });
             });
             setCurrentGameId(gameId);
-        } else if (currentRoom.gameType !== 'big_two') {
-            // Placeholder for other games (Big Two is handled above)
+        } else if (newBigTwoGame) {
+            await set(ref(db, `games/${gameId}`), toFirebaseValue(newBigTwoGame));
+            await update(ref(db, `rooms/${currentRoom.id}`), {
+                status: 'playing',
+                activeGameId: gameId,
+            });
+            currentRoom.players.forEach(p => {
+                update(ref(db, `users/${p.id}`), { activeGameId: gameId });
+            });
+            setCurrentGameId(gameId);
+        } else {
+            // Placeholder for other games
             // Just set the status to playing so they see the "開發中" screen
             await update(ref(db, `rooms/${currentRoom.id}`), {
                 status: 'playing',
@@ -515,22 +603,8 @@ export const useFirebase = (initialUserId: string | null) => {
             if (data) {
                 // Check game type based on structure
                 if (data.turnOrder) {
-                    // Big Two game
-                    const btState = data as BigTwoGameState;
-                    // Normalize arrays from Firebase
-                    btState.players = (btState.players || []).map(p => ({
-                        ...p,
-                        hand: Array.isArray(p.hand) ? p.hand : (p.hand ? Object.values(p.hand) : []),
-                        cardCount: p.cardCount ?? (Array.isArray(p.hand) ? p.hand.length : (p.hand ? Object.values(p.hand).length : 0))
-                    }));
-                    btState.turnOrder = Array.isArray(btState.turnOrder) ? btState.turnOrder : Object.values(btState.turnOrder || {});
-                    if (btState.lastPlay) {
-                        btState.lastPlay.cards = Array.isArray(btState.lastPlay.cards) ? btState.lastPlay.cards : Object.values(btState.lastPlay.cards || {});
-                    }
-                    if (btState.centerCards) {
-                        btState.centerCards = Array.isArray(btState.centerCards) ? btState.centerCards : Object.values(btState.centerCards || {});
-                    }
-                    setBigTwoState(btState);
+                    // 大老二：Firebase 會把陣列存成物件、刪掉空陣列，讀回來時先整理（改版前的舊牌局會標成舊版）
+                    setBigTwoState(normalizeBigTwoState(data));
                     setGameState(null);
                     setMahjongState(null);
                 } else if (data.wall !== undefined || data.prevailingWind !== undefined) {
@@ -698,7 +772,7 @@ export const useFirebase = (initialUserId: string | null) => {
             }
 
             if (allPlayers.length < 2) {
-                alert('人數不足，無法再戰一局');
+                notify('人數不足，無法再戰一局');
                 return;
             }
 
@@ -761,15 +835,84 @@ export const useFirebase = (initialUserId: string | null) => {
     // Admin tools
     const clearChat = async () => { if (isAdmin) await remove(ref(db, 'chat')); };
     const clearGames = async () => {
-        if (!isAdmin) return;
+        if (!isAdmin || !window.confirm('確定要刪除所有房間和牌局嗎？正在玩的人會被送回大廳。')) return;
         await remove(ref(db, 'games'));
         await remove(ref(db, 'rooms'));
         setRooms([]);
     };
-    const clearUsers = async () => { if (!isAdmin) await remove(ref(db, 'users')); };
+    const clearUsers = async () => {
+        if (!isAdmin || !window.confirm('確定要刪除所有用戶資料（含戰績）嗎？這無法復原。')) return;
+        await remove(ref(db, 'users'));
+    };
     const clearStats = async () => {
-        if (!isAdmin) return;
-        // Implementation...
+        if (!isAdmin || !window.confirm('確定要把所有人的戰績歸零嗎？這無法復原。')) return;
+        const updates: Record<string, number> = {};
+        for (const id of Object.keys(allUsers)) {
+            for (const key of ['wins', 'losses', 'surrenders', 'runaways', 'rejections']) updates[`${id}/${key}`] = 0;
+        }
+        if (Object.keys(updates).length > 0) await update(ref(db, 'users'), updates);
+        notify('戰績已全部歸零');
+    };
+
+    /** 觀戰的人離開：只把自己從觀戰名單移掉，牌局和房間照常進行 */
+    const leaveSpectating = async () => {
+        if (!user) return;
+        await leaveRoom();
+        setCurrentGameId(null);
+    };
+
+    /**
+     * 大老二玩到一半離開：還有其他真人坐在桌上時，自己的位子改由電腦托管、這一場繼續；
+     * 只剩自己一個真人（或這一場已經打完、是舊版牌局）時，回到房間的等待畫面。觀戰的人直接離開。
+     */
+    const leaveBigTwoMatch = async () => {
+        if (!user || !currentRoom) return;
+        const seated = !!bigTwoState?.players.some(p => p.id === user.id) && currentRoom.players.some(p => p.id === user.id);
+        if (!seated) { await leaveSpectating(); return; }
+        const othersSeated = currentRoom.players.some(p => p.id !== user.id && !!bigTwoState?.players.some(s => s.id === p.id));
+        if (!currentGameId || !bigTwoState || !othersSeated || isLegacyBigTwo(bigTwoState) || isBigTwoMatchOver(bigTwoState)) {
+            await exitGame();
+            return;
+        }
+        await commitBigTwoAction(currentGameId, undefined, s => setBigTwoAutoPlay(s, user.id, true) ?? s);
+        await update(ref(db, `users/${user.id}`), { activeGameId: null });
+        // 先離開房間再清掉牌局，避免房間的監聽又把牌局接回來
+        await leaveRoom();
+        setCurrentGameId(null);
+    };
+
+    /**
+     * 一場打完後，房主用同一桌再開一場：還在房間的玩家留在原位，
+     * 已經離開的人換成電腦；房間裡沒坐到位子的人優先補進空位。
+     */
+    const restartBigTwoMatch = async () => {
+        if (!user || !currentRoom || currentRoom.hostId !== user.id || !bigTwoState) return;
+        const isBot = (id: string) => id.startsWith('bot_');
+        const roomHumans = (currentRoom.players || []).filter(p => !isBot(p.id));
+        const old = bigTwoState.players;
+        const keep = old.map(p => (isBot(p.id) || roomHumans.some(h => h.id === p.id) ? p : null));
+        const waiting = roomHumans.filter(h => !old.some(p => p.id === h.id));
+        const usedNames = new Set(old.filter(p => isBot(p.id)).map(p => p.name));
+        let botNo = 0;
+        const newBotName = () => {
+            do botNo++; while (usedNames.has(`電腦玩家 ${botNo}`));
+            usedNames.add(`電腦玩家 ${botNo}`);
+            return `電腦玩家 ${botNo}`;
+        };
+        const seats = keep.map((p, i) => {
+            if (p && !isBot(p.id)) return { id: p.id, name: p.name };
+            const human = waiting.shift();
+            if (human) return { id: human.id, name: human.name };
+            if (p) return { id: p.id, name: p.name };
+            return { id: `bot_${Date.now()}_${i}`, name: newBotName() };
+        });
+        const gameId = `game_${currentRoom.id}_${Date.now()}`;
+        await set(ref(db, `games/${gameId}`), toFirebaseValue(createBigTwoGame(seats)));
+        await update(ref(db, `rooms/${currentRoom.id}`), { status: 'playing', activeGameId: gameId });
+        seats.forEach(s => {
+            if (!isBot(s.id)) update(ref(db, `users/${s.id}`), { activeGameId: gameId });
+        });
+        setCurrentGameId(gameId);
     };
 
     // --- Mahjong ---
@@ -816,7 +959,8 @@ export const useFirebase = (initialUserId: string | null) => {
      */
     const leaveMahjongMatch = async () => {
         if (!user || !currentRoom) return;
-        const seated = !!mahjongState && mahjongState.players.some(p => p.id === user.id);
+        // 牌局裡有位子、而且還在房間的玩家名單裡（中途離開後回來觀戰的人只算觀戰）
+        const seated = !!mahjongState && mahjongState.players.some(p => p.id === user.id) && currentRoom.players.some(p => p.id === user.id);
         const othersSeated = (currentRoom.players || []).some(p => p.id !== user.id && !!mahjongState?.players.some(s => s.id === p.id));
         if (seated && (!othersSeated || !currentGameId)) {
             await exitGame();
@@ -978,200 +1122,15 @@ export const useFirebase = (initialUserId: string | null) => {
         return () => clearTimeout(timer);
     }, [gameState?.currentPlayer, gameState?.gameStatus, currentRoom?.gameType, user?.id, currentGameId]);
 
-    // --- Big Two Actions ---
+    // --- Big Two ---
+    // 規則在 utils/bigTwoEngine.ts，玩家動作、電腦和代打在 hooks/useBigTwoController.ts；這裡只管房間。
 
-    const playBigTwoCards = async (cardIds: string[]) => {
-        if (!bigTwoState || !currentGameId || !user) return;
-        if (bigTwoState.currentTurn !== user.id) return;
-
-        const playerIndex = bigTwoState.players.findIndex(p => p.id === user.id);
-        if (playerIndex === -1) return;
-        const player = bigTwoState.players[playerIndex];
-
-        const selectedCards = (player.hand || []).filter(c => cardIds.includes(c.id));
-        if (selectedCards.length === 0) return;
-
-        const isNewRound = bigTwoState.consecutivePasses >= (bigTwoState.players.filter(p => (p.hand?.length || 0) > 0).length - 1) || !bigTwoState.lastPlay;
-        const isFirstPlay = !bigTwoState.lastPlay && bigTwoState.roundStarter === bigTwoState.turnOrder[0];
-
-        const validation = isValidPlay(selectedCards, bigTwoState.lastPlay, isNewRound, isFirstPlay);
-        if (!validation.valid || !validation.handType) {
-            alert(validation.error || '不合法的出牌');
-            return;
-        }
-
-        // Remove cards from hand
-        const newHand = (player.hand || []).filter(c => !cardIds.includes(c.id));
-        const newPlayers = [...bigTwoState.players];
-        newPlayers[playerIndex] = {
-            ...player,
-            hand: newHand,
-            cardCount: newHand.length
-        };
-
-        const newPlay: BigTwoPlay = {
-            cards: selectedCards,
-            handType: validation.handType,
-            playerId: user.id
-        };
-
-        // Check win condition
-        if (newHand.length === 0) {
-            await update(ref(db, `games/${currentGameId}`), {
-                players: newPlayers,
-                lastPlay: newPlay,
-                lastPlayerId: user.id,
-                centerCards: selectedCards,
-                consecutivePasses: 0,
-                gameStatus: 'ended',
-                winner: user.id
-            });
-            await update(ref(db, `rooms/${currentRoom?.id}`), { status: 'ended' });
-            return;
-        }
-
-        // Next turn
-        const currentTurnIdx = bigTwoState.turnOrder.indexOf(user.id);
-        let nextTurnIdx = (currentTurnIdx + 1) % bigTwoState.turnOrder.length;
-        // Skip players with no cards
-        while (newPlayers.find(p => p.id === bigTwoState.turnOrder[nextTurnIdx])?.hand?.length === 0) {
-            nextTurnIdx = (nextTurnIdx + 1) % bigTwoState.turnOrder.length;
-        }
-
-        await update(ref(db, `games/${currentGameId}`), {
-            players: newPlayers,
-            currentTurn: bigTwoState.turnOrder[nextTurnIdx],
-            lastPlay: newPlay,
-            lastPlayerId: user.id,
-            centerCards: selectedCards,
-            consecutivePasses: 0,
-            roundStarter: user.id
-        });
-    };
-
-    const passBigTwoTurn = async () => {
-        if (!bigTwoState || !currentGameId || !user) return;
-        if (bigTwoState.currentTurn !== user.id) return;
-
-        const newPasses = (bigTwoState.consecutivePasses || 0) + 1;
-        const activePlayers = bigTwoState.players.filter(p => (p.hand?.length || 0) > 0);
-
-        const currentTurnIdx = bigTwoState.turnOrder.indexOf(user.id);
-        let nextTurnIdx = (currentTurnIdx + 1) % bigTwoState.turnOrder.length;
-        while (bigTwoState.players.find(p => p.id === bigTwoState.turnOrder[nextTurnIdx])?.hand?.length === 0) {
-            nextTurnIdx = (nextTurnIdx + 1) % bigTwoState.turnOrder.length;
-        }
-
-        // If everyone else passed, round resets
-        if (newPasses >= activePlayers.length - 1) {
-            await update(ref(db, `games/${currentGameId}`), {
-                currentTurn: bigTwoState.lastPlayerId || bigTwoState.turnOrder[nextTurnIdx],
-                consecutivePasses: 0,
-                lastPlay: null,
-                centerCards: null,
-                roundStarter: bigTwoState.lastPlayerId || bigTwoState.turnOrder[nextTurnIdx]
-            });
-        } else {
-            await update(ref(db, `games/${currentGameId}`), {
-                currentTurn: bigTwoState.turnOrder[nextTurnIdx],
-                consecutivePasses: newPasses
-            });
-        }
-    };
-
-    // Big Two Bot Logic
-    const bigTwoBotInProgress = useRef(false);
-    useEffect(() => {
-        if (!bigTwoState || !currentRoom || currentRoom.gameType !== 'big_two') return;
-        if (bigTwoState.gameStatus !== 'playing') return;
-
-        const currentPlayerId = bigTwoState.currentTurn;
-        if (!currentPlayerId?.startsWith('bot_') || currentRoom.hostId !== user?.id) return;
-        if (bigTwoBotInProgress.current) return;
-
-        const playerIndex = bigTwoState.players.findIndex(p => p.id === currentPlayerId);
-        if (playerIndex === -1) return;
-        const botPlayer = bigTwoState.players[playerIndex];
-        if ((botPlayer.hand?.length || 0) === 0) return;
-
-        bigTwoBotInProgress.current = true;
-
-        const timer = setTimeout(async () => {
-            try {
-                if (!bigTwoState || !currentGameId) return;
-
-                const activePlayers = bigTwoState.players.filter(p => (p.hand?.length || 0) > 0);
-                const isNewRound = (bigTwoState.consecutivePasses || 0) >= (activePlayers.length - 1) || !bigTwoState.lastPlay;
-                const isFirstPlay = !bigTwoState.lastPlay && bigTwoState.roundStarter === bigTwoState.turnOrder[0];
-
-                const selectedCards = botSelectCards(
-                    botPlayer.hand || [],
-                    bigTwoState.lastPlay || undefined,
-                    isNewRound,
-                    isFirstPlay
-                );
-
-                if (selectedCards) {
-                    // Bot plays
-                    const handType = detectHandType(selectedCards);
-                    if (!handType) { bigTwoBotInProgress.current = false; return; }
-
-                    const newHand = (botPlayer.hand || []).filter(c => !selectedCards.some(s => s.id === c.id));
-                    const newPlayers = [...bigTwoState.players];
-                    newPlayers[playerIndex] = { ...botPlayer, hand: newHand, cardCount: newHand.length };
-
-                    const newPlay: BigTwoPlay = { cards: selectedCards, handType, playerId: currentPlayerId };
-
-                    if (newHand.length === 0) {
-                        await update(ref(db, `games/${currentGameId}`), {
-                            players: newPlayers, lastPlay: newPlay, lastPlayerId: currentPlayerId,
-                            centerCards: selectedCards, consecutivePasses: 0,
-                            gameStatus: 'ended', winner: currentPlayerId
-                        });
-                        await update(ref(db, `rooms/${currentRoom?.id}`), { status: 'ended' });
-                    } else {
-                        const cIdx = bigTwoState.turnOrder.indexOf(currentPlayerId);
-                        let nIdx = (cIdx + 1) % bigTwoState.turnOrder.length;
-                        while (newPlayers.find(p => p.id === bigTwoState.turnOrder[nIdx])?.hand?.length === 0) {
-                            nIdx = (nIdx + 1) % bigTwoState.turnOrder.length;
-                        }
-                        await update(ref(db, `games/${currentGameId}`), {
-                            players: newPlayers, currentTurn: bigTwoState.turnOrder[nIdx],
-                            lastPlay: newPlay, lastPlayerId: currentPlayerId,
-                            centerCards: selectedCards, consecutivePasses: 0,
-                            roundStarter: currentPlayerId
-                        });
-                    }
-                } else {
-                    // Bot passes
-                    const newPasses = (bigTwoState.consecutivePasses || 0) + 1;
-                    const cIdx = bigTwoState.turnOrder.indexOf(currentPlayerId);
-                    let nIdx = (cIdx + 1) % bigTwoState.turnOrder.length;
-                    while (bigTwoState.players.find(p => p.id === bigTwoState.turnOrder[nIdx])?.hand?.length === 0) {
-                        nIdx = (nIdx + 1) % bigTwoState.turnOrder.length;
-                    }
-
-                    if (newPasses >= activePlayers.length - 1) {
-                        await update(ref(db, `games/${currentGameId}`), {
-                            currentTurn: bigTwoState.lastPlayerId || bigTwoState.turnOrder[nIdx],
-                            consecutivePasses: 0, lastPlay: null, centerCards: null,
-                            roundStarter: bigTwoState.lastPlayerId || bigTwoState.turnOrder[nIdx]
-                        });
-                    } else {
-                        await update(ref(db, `games/${currentGameId}`), {
-                            currentTurn: bigTwoState.turnOrder[nIdx],
-                            consecutivePasses: newPasses
-                        });
-                    }
-                }
-            } finally {
-                bigTwoBotInProgress.current = false;
-            }
-        }, 1200);
-
-        return () => { clearTimeout(timer); bigTwoBotInProgress.current = false; };
-    }, [bigTwoState?.currentTurn, bigTwoState?.gameStatus, currentRoom?.gameType, user?.id, currentGameId]);
-
+    /** 離線太久的真人玩家：由電腦代打，回來就自動交還 */
+    const bigTwoAwayIds = useMemo(() => {
+        if (!bigTwoState) return [] as string[];
+        const now = clock + serverOffset;
+        return bigTwoState.players.map(p => p.id).filter(id => !id.startsWith('bot_') && awayFor(allUsers, id, now) >= BIG_TWO_AWAY_MS);
+    }, [bigTwoState, allUsers, clock, serverOffset]);
 
     return {
         user,
@@ -1196,6 +1155,14 @@ export const useFirebase = (initialUserId: string | null) => {
         requestRematch,
         exitGame,
         joinSpectate: joinSpectateRoom, // Alias adapted
+        lobbyRooms,
+        notice,
+        clearNotice,
+        logout,
+        leaveSpectating,
+        leaveBigTwoMatch,
+        restartBigTwoMatch,
+        bigTwoAwayIds,
         clearChat,
         clearGames,
         clearUsers,
@@ -1203,8 +1170,6 @@ export const useFirebase = (initialUserId: string | null) => {
         currentGameId,
         restartMahjongMatch,
         leaveMahjongMatch,
-        toggleReady,
-        playBigTwoCards,
-        passBigTwoTurn
+        toggleReady
     };
 };

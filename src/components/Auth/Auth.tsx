@@ -23,6 +23,10 @@ export const Auth: React.FC<AuthProps> = ({ onLogin, leaderboard }) => {
             setError('ID 只能包含中文、英文、數字、下劃線或連字號');
             return;
         }
+        if (/^bot_/i.test(userId)) {
+            setError('「bot_」開頭的 ID 保留給電腦玩家，請換一個');
+            return;
+        }
         onLogin(userId);
     };
 

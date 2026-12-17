@@ -105,6 +105,8 @@ export interface Room {
   createdAt: number;
   name?: string; // Optional room name
   activeGameId?: string;
+  /** 被房主請出的人（id → 時間），讓被請出的人知道原因；再加入時移除 */
+  kicked?: Record<string, number>;
 }
 
 // --- Mahjong Types ---
@@ -236,6 +238,7 @@ export interface MahjongGameState {
 }
 
 // --- Big Two Types ---
+// 規則在 utils/bigTwoEngine.ts（台灣玩法）
 
 export type BigTwoSuit = 'clubs' | 'diamonds' | 'hearts' | 'spades';
 
@@ -245,7 +248,8 @@ export interface BigTwoCard {
   rank: number; // 3=3, 4=4, ..., 13=K, 14=A, 15=2
 }
 
-export type BigTwoHandType = 'single' | 'pair' | 'triple' | 'straight' | 'full_house' | 'four_of_a_kind' | 'straight_flush';
+/** 台灣大老二的牌型：沒有同花、兩對；鐵支是四張加一張；一條龍是 3 到 2 各一張 */
+export type BigTwoHandType = 'single' | 'pair' | 'triple' | 'straight' | 'full_house' | 'four_of_a_kind' | 'straight_flush' | 'dragon';
 
 export interface BigTwoPlay {
   cards: BigTwoCard[];
@@ -253,24 +257,76 @@ export interface BigTwoPlay {
   playerId: string;
 }
 
+/** 擺在玩家前面的牌：這一輪他最後出的那一手 */
+export interface BigTwoShown {
+  cards: BigTwoCard[];
+  handType: BigTwoHandType;
+}
+
 export interface BigTwoPlayer {
   id: string;
   name: string;
   hand: BigTwoCard[];
-  cardCount: number;
+  /** 整場累積分數 */
+  score: number;
+  /** 這一局出過牌了（一張都沒出的人結算時 ×4） */
+  played?: boolean;
+  /** 這一輪喊過「過」：這一輪不能再出牌 */
+  passed?: boolean;
+  shown?: BigTwoShown | null;
+  /** 托管：由電腦代打 */
+  auto?: boolean;
+  /** 連續超時次數（連續 2 次自動托管） */
+  timeouts?: number;
+}
+
+export type BigTwoEventType = 'deal' | 'play' | 'pass' | 'newTrick' | 'lastCard' | 'win' | 'auto' | 'manual';
+
+export interface BigTwoEvent {
+  seq: number;
+  type: BigTwoEventType;
+  player: string;
+  cards?: BigTwoCard[];
+  handType?: BigTwoHandType;
+}
+
+/** 一局結束時每個人的輸贏明細（贏家那一列是 0） */
+export interface BigTwoSettlement {
+  playerId: string;
+  /** 剩幾張牌 */
+  cards: number;
+  /** 張數的倍數：1、2（8～9 張）、3（10 張以上）、4（一張都沒出） */
+  tier: number;
+  /** 手上還有幾張 2（每張再 ×2） */
+  twos: number;
+  /** 要付給贏家的分數 */
+  points: number;
 }
 
 export interface BigTwoGameState {
+  /** 規則版本：2 是台灣規則重寫後的牌局；改版前的舊牌局沒有這個欄位 */
+  version: number;
   players: BigTwoPlayer[];
-  currentTurn: string; // playerId
-  turnOrder: string[]; // ordered playerIds
-  lastPlay?: BigTwoPlay;
-  lastPlayerId?: string;
-  consecutivePasses: number;
+  /** 出牌順序（就是座位順序，逆時針）；讀資料庫時靠這個欄位認出是大老二 */
+  turnOrder: string[];
+  currentTurn: string;
+  /** 桌上目前最大的牌；這一輪還沒有人出時是 null（自由出牌） */
+  lastPlay: BigTwoPlay | null;
+  /** 這一局的第一手：必須包含梅花 3 */
+  firstPlay: boolean;
+  /** 這一局第幾輪（有人取得出牌權就加一），用來分辨回合 */
+  trickNo: number;
   gameStatus: 'playing' | 'ended';
   winner?: string;
-  centerCards?: BigTwoCard[]; // cards displayed in center
-  roundStarter?: string; // who started the current round
-  rankings?: string[]; // ordered player IDs from 1st to last
+  /** 第幾局；一場共幾局 */
+  round: number;
+  totalRounds: number;
+  /** 這一局每個座位的輸贏 */
+  roundDeltas?: number[];
+  settlement?: BigTwoSettlement[];
+  /** 結算畫面已經按「下一局」的玩家 */
+  readyNext?: string[];
+  events: BigTwoEvent[];
+  eventSeq: number;
 }
 

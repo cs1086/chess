@@ -14,10 +14,12 @@ interface RoomWaitingProps {
     onKickUser: (userId: string) => void;
     onSendMessage: (content: string) => void;
     onToggleReady: () => void;
+    /** 觀戰的人坐下來當玩家 */
+    onTakeSeat: () => void;
 }
 
 export const RoomWaiting: React.FC<RoomWaitingProps> = ({
-    room, currentUser, messages, onLeave, onStartGame, onKickUser, onSendMessage, onToggleReady
+    room, currentUser, messages, onLeave, onStartGame, onKickUser, onSendMessage, onToggleReady, onTakeSeat
 }) => {
     const isHost = room.hostId === currentUser.id;
     const config = GAME_CONFIGS[room.gameType];
@@ -30,6 +32,8 @@ export const RoomWaiting: React.FC<RoomWaitingProps> = ({
     const canStart = isHost && hasMinPlayers && allPlayersReady;
     const currentPlayerInRoom = players.find(p => p.id === currentUser.id);
     const isCurrentUserReady = currentPlayerInRoom?.isReady ?? false;
+    const isSpectator = !currentPlayerInRoom;
+    const seatFree = players.length < room.maxPlayers;
 
     return (
         <div className="min-h-screen bg-[#f8f1e7] p-4 md:p-8 font-sans flex flex-col items-center">
@@ -157,7 +161,26 @@ export const RoomWaiting: React.FC<RoomWaitingProps> = ({
 
                         {/* Start Game / Ready Action Area */}
                         <div className="mt-8 pt-6 border-t border-[#e8d5c4] flex justify-end">
-                            {isHost ? (
+                            {isSpectator ? (
+                                <div className="flex items-center gap-3">
+                                    <span className="flex items-center gap-1.5 text-[#8b5a2b] font-bold">
+                                        <Eye size={18} />
+                                        觀戰中
+                                    </span>
+                                    <button
+                                        onClick={onTakeSeat}
+                                        disabled={!seatFree}
+                                        className={`
+                                            flex items-center gap-2 px-8 py-3 rounded-xl font-bold text-lg shadow-lg transition transform active:scale-95
+                                            ${seatFree
+                                                ? 'bg-green-500 text-white hover:bg-green-600'
+                                                : 'bg-gray-200 text-gray-400 cursor-not-allowed'}
+                                        `}
+                                    >
+                                        {seatFree ? '加入遊戲' : '座位已滿'}
+                                    </button>
+                                </div>
+                            ) : isHost ? (
                                 <button
                                     onClick={onStartGame}
                                     disabled={!canStart}

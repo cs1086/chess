@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import type { Room, UserProfile, GameType } from '../../types';
 import { GAME_CONFIGS } from '../../utils/gameConfig';
-import { Lock, Users, Eye, Plus, Search } from 'lucide-react';
+import { Lock, Users, Eye, Plus, Search, LogOut } from 'lucide-react';
 import { CreateRoomModal } from './CreateRoomModal';
 
 interface LobbyProps {
@@ -13,11 +13,12 @@ interface LobbyProps {
     onClearGames?: () => void;
     onClearUsers?: () => void;
     onClearStats?: () => void;
+    onLogout: () => void;
     isAdmin: boolean;
 }
 
 export const Lobby: React.FC<LobbyProps> = ({
-    user, rooms, onCreateRoom, onJoinRoom, onClearGames, onClearUsers, onClearStats, isAdmin
+    user, rooms, onCreateRoom, onJoinRoom, onClearGames, onClearUsers, onClearStats, onLogout, isAdmin
 }) => {
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [filterType, setFilterType] = useState<GameType | 'all'>('all');
@@ -64,6 +65,14 @@ export const Lobby: React.FC<LobbyProps> = ({
                             <Plus size={20} />
                             <span>建立房間</span>
                         </button>
+                        <button
+                            onClick={onLogout}
+                            title="登出，換別的 ID"
+                            className="flex items-center gap-2 px-4 py-3 bg-[#e8d5c4] text-[#8b5a2b] rounded-xl hover:bg-[#dcc0a3] transition active:scale-95 border border-[#dcc0a3]"
+                        >
+                            <LogOut size={18} />
+                            <span>登出</span>
+                        </button>
                     </div>
                 </div>
 
@@ -108,8 +117,8 @@ export const Lobby: React.FC<LobbyProps> = ({
                                             <div className="bg-[#f0e4d4] px-3 py-1 rounded-lg text-xs font-bold text-[#8b5a2b] inline-block">
                                                 {GAME_CONFIGS[room.gameType].name}
                                             </div>
-                                            <div className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${room.status === 'playing' ? 'bg-orange-100 text-orange-700' : 'bg-green-100 text-green-700'}`}>
-                                                {room.status === 'playing' ? '● 遊戲中' : '● 等待中'}
+                                            <div className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${room.status !== 'waiting' ? 'bg-orange-100 text-orange-700' : 'bg-green-100 text-green-700'}`}>
+                                                {room.status !== 'waiting' ? '● 遊戲中' : '● 等待中'}
                                             </div>
                                         </div>
                                         {room.password && <Lock size={16} className="text-[#8b5a2b]" />}
@@ -160,8 +169,8 @@ export const Lobby: React.FC<LobbyProps> = ({
                                     ) : (
                                         <button
                                             onClick={() => handleJoinClick(room)}
-                                            disabled={room.status === 'playing' ? !room.allowSpectators : room.players.length >= room.maxPlayers}
-                                            className={`w-full py-3 rounded-lg font-bold transition flex justify-center items-center gap-2 ${room.status === 'playing'
+                                            disabled={room.status !== 'waiting' ? !room.allowSpectators : room.players.length >= room.maxPlayers}
+                                            className={`w-full py-3 rounded-lg font-bold transition flex justify-center items-center gap-2 ${room.status !== 'waiting'
                                                     ? room.allowSpectators
                                                         ? 'bg-blue-600 text-white hover:bg-blue-700 shadow-md'
                                                         : 'bg-gray-100 text-gray-400 cursor-not-allowed'
@@ -170,7 +179,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                                                         : 'bg-[#5c3a1e] text-white hover:bg-[#4a2e18]'
                                                 }`}
                                         >
-                                            {room.status === 'playing'
+                                            {room.status !== 'waiting'
                                                 ? room.allowSpectators ? '觀戰' : '遊戲進行中'
                                                 : room.players.length >= room.maxPlayers ? '房間已滿' : '加入房間'
                                             }

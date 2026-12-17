@@ -22,11 +22,13 @@ const TONES: Record<CalloutTone, { color: string; glow: string; edge: string }> 
 
 const SIZES = { small: 34, normal: 78, big: 112 };
 
-export const Callouts = React.memo(function Callouts({ items }: { items: Callout[] }) {
+type CalloutPoints = Record<SeatPos | 'center', [number, number]>;
+
+export const Callouts = React.memo(function Callouts({ items, points = CALLOUT_POINTS }: { items: Callout[]; points?: CalloutPoints }) {
     return (
         <>
             {items.map(c => {
-                const [x, y] = CALLOUT_POINTS[c.pos];
+                const [x, y] = points[c.pos];
                 const tone = TONES[c.tone];
                 const size = SIZES[c.size];
                 return (
