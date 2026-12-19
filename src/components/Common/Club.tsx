@@ -4,10 +4,11 @@ import type { GameType, UserProfile } from '../../types';
 import { GAME_CONFIGS } from '../../utils/gameConfig';
 
 const pieces: Record<GameType, string> = {
-    chinese_dark_chess: '暗', chinese_checkers_2: '帥', gomoku: '五', go: '圍',
+    pool: '8', chinese_dark_chess: '暗', chinese_checkers_2: '帥', gomoku: '五', go: '圍',
     army_chess: '軍旗', chess: '♞', big_two: '2♠', sevens: '7♥', show_hand: 'A♠', mahjong: '中',
 };
 const descriptions: Record<GameType, string> = {
+    pool: '雙人 8 號球。點選球桌瞄準，調整力道出桿。先打完自己的實色球或花色球，再打進黑 8 即獲勝。',
     chinese_dark_chess: '翻開棋子決定陣營，利用棋子階級和炮的隔子攻擊，讓對方無棋可走。',
     chinese_checkers_2: '紅黑兩軍隔河對陣，調動車、馬、炮，將死對方的將帥。',
     gomoku: '輪流落子，讓同色棋子連成一線。開房時可選自由、標準或連珠規則。',
@@ -26,7 +27,7 @@ export function Piece({game}: {game: GameType}) {
     </span>;
 }
 
-export function GameShelf({onSelect}: {onSelect?: (game: GameType) => void}) {
+export function GameShelf({onSelect, onPractice}: {onSelect?: (game: GameType) => void; onPractice?: () => void}) {
     const [info, setInfo] = useState<GameType>();
     return <>
         <div className="game-shelf">
@@ -38,7 +39,8 @@ export function GameShelf({onSelect}: {onSelect?: (game: GameType) => void}) {
         </div>
         {info && <Modal title={GAME_CONFIGS[info].name} onClose={() => setInfo(undefined)}>
             <div className="guide"><Piece game={info} /><p>{descriptions[info]}</p></div>
-            <button className="btn gold" onClick={() => setInfo(undefined)}>回到登入頁</button>
+            {info === 'pool' && onPractice && <button className="btn gold" onClick={onPractice}>單機試打</button>}
+            <button className="btn" onClick={() => setInfo(undefined)}>回到登入頁</button>
         </Modal>}
     </>;
 }

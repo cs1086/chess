@@ -1,5 +1,6 @@
 import { Suspense, lazy, useState, type ReactNode } from 'react';
 import { useFirebase, SESSION_KICKED_KEY, USER_ID_KEY } from './hooks/useFirebase';
+import { useDatabaseHealth } from './hooks/useDatabaseHealth';
 import { Auth } from './components/Auth/Auth';
 import { Connection, SessionKicked } from './components/Auth/SessionKicked';
 import { Toast } from './components/Common/Toast';
@@ -9,16 +10,31 @@ import { BoardGameView } from './games/BoardGameView';
 import { isBoardGame } from './games/registry';
 import { GameLoading } from './components/GameLoading';
 
+const PoolGame = lazy(() => import('./games/pool/PoolGame').then(m => ({ default: m.PoolGame })));
+const LocalPool = lazy(() => import('./games/pool/PoolGame').then(m => ({ default: m.LocalPool })));
 const SevensGame = lazy(() => import('./games/sevens/ui/SevensGame').then(m => ({ default: m.SevensGame })));
 const ShowHandGame = lazy(() => import('./games/showhand/ui/ShowHandGame').then(m => ({ default: m.ShowHandGame })));
 const MahjongGame = lazy(() => import('./components/Mahjong/MahjongGame').then(m => ({ default: m.MahjongGame })));
 const BigTwoGame = lazy(() => import('./components/BigTwo/BigTwoGame').then(m => ({ default: m.BigTwoGame })));
 
 export default function App() {
+  const [practice, setPractice] = useState(() => new URLSearchParams(location.search).get('practice') === 'pool');
+  if (practice) return <Suspense fallback={<div className="club curtain">準備球桌中…</div>}>
+    <LocalPool onExit={() => {
+      const url = new URL(location.href);
+      url.searchParams.delete('practice');
+      location.replace(url);
+    }} />
+  </Suspense>;
+  return <OnlineSession onPractice={() => setPractice(true)} />;
+}
+
+function OnlineSession({onPractice}: {onPractice: () => void}) {
   const [id, setId] = useState(() => localStorage.getItem(USER_ID_KEY));
   const kicked = !!id && sessionStorage.getItem(SESSION_KICKED_KEY) === id;
   const session = useFirebase(kicked ? null : id);
   const { user, connected, roomsLoaded, loginError, notice, currentRoom, leaderboard, logout } = session;
+  const disabled = useDatabaseHealth(!id || kicked ? true : connected);
 
   if (kicked) {
     return <SessionKicked userId={id} onResume={() => {
@@ -30,9 +46,11 @@ export default function App() {
   if (!id) return <Auth onLogin={value => {
     localStorage.setItem(USER_ID_KEY, value);
     setId(value);
-  }} leaderboard={leaderboard} />;
+  }} leaderboard={leaderboard} onPractice={onPractice} />;
 
-  if (!user || !roomsLoaded) return <Connection error={loginError ?? (connected === false ? '連線時間過長，請檢查網路。系統會繼續嘗試連線。' : null)} onLogout={logout} />;
+  if (disabled) return <Connection unavailable error="線上對戰資料庫已停用，需由管理員重新啟用。留在此頁會自動重試，也可以先玩單機撞球。" onLogout={logout} onPractice={onPractice} />;
+  if (!user || !roomsLoaded) return <Connection error={loginError ?? (connected === false ? '暫時無法連上伺服器，系統會繼續嘗試連線。' : null)}
+    onLogout={logout} onPractice={connected === false ? onPractice : undefined} />;
 
   const blocked = !connected || !!loginError;
   return <>
@@ -67,7 +85,10 @@ function Match({ session: s }: { session: ReturnType<typeof useFirebase> }) {
   };
   const table = { ...common, roomId: room.id, hostId: room.hostId, spectating: !seated, presentIds };
   let view: ReactNode = loading;
-  if (room.gameType === 'mahjong' && s.mahjongState) {
+  if (room.gameType === 'pool' && s.poolState) {
+    view = <PoolGame {...table} state={s.poolState} remote={s.poolAim} spectators={room.spectators.length}
+      presence={s.presence} serverNow={s.serverNow} onLeave={s.leaveRoom} />;
+  } else if (room.gameType === 'mahjong' && s.mahjongState) {
     view = <MahjongGame {...table} state={s.mahjongState} onLeave={s.leaveMahjongMatch} onRestart={s.restartMahjongMatch} />;
   } else if (room.gameType === 'big_two' && s.bigTwoState) {
     view = <BigTwoGame {...table} state={s.bigTwoState} awayIds={s.bigTwoAwayIds}

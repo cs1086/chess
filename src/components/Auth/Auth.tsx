@@ -3,8 +3,8 @@ import { ArrowRight, Bot, Radio, UserRound, UsersRound } from 'lucide-react';
 import type { UserProfile } from '../../types';
 import { ClubHeader, GameShelf } from '../Common/Club';
 
-export function Auth({ onLogin, leaderboard }: {
-    onLogin: (id: string) => void; leaderboard: UserProfile[];
+export function Auth({ onLogin, leaderboard, onPractice }: {
+    onPractice: () => void; onLogin: (id: string) => void; leaderboard: UserProfile[];
 }) {
     const [id, setId] = useState('');
     const [error, setError] = useState('');
@@ -44,7 +44,7 @@ export function Auth({ onLogin, leaderboard }: {
                         <span><UsersRound/>多人對戰</span><span><Bot/>電腦陪玩</span><span><Radio/>即時觀戰</span>
                     </div>
                 </div>
-                <GameShelf/>
+                <GameShelf onPractice={onPractice}/>
             </section>
         </main>
     </div>;

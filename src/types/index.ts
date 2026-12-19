@@ -33,6 +33,7 @@ export interface Challenge {
 }
 
 export type GameType =
+  | 'pool'
   | 'chinese_dark_chess'
   | 'chinese_checkers_2'
   | 'gomoku'

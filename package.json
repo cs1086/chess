@@ -12,7 +12,9 @@
     "deploy": "gh-pages -d dist",
     "test": "esbuild tests/*.test.ts --bundle --platform=node --format=esm --packages=external --outdir=tests/.build --out-extension:.js=.mjs && node --test tests/.build/*.test.mjs",
     "test:presence": "node --test tests/presence.emulator.ts",
-    "test:ui": "node tests/club.e2e.mjs"
+    "test:ui": "node tests/club.e2e.mjs",
+    "test:pool": "node tests/pool.e2e.mjs",
+    "test:connection": "node tests/connection.e2e.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.18",

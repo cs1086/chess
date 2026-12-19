@@ -24,6 +24,8 @@ import {
     changeSettings, enterRoom, findRoom, leaveMember, normalizeRoom, publishGame,
     rematchSeats, returnToWaiting, roomMember, sameSettings,
 } from '../firebase/roomLifecycle';
+import { readAim, type Aim } from '../games/pool/match';
+import { createPool, normalizePool, type PoolState } from '../games/pool/game';
 import { setMatchStatus } from '../firebase/setMatchStatus';
 import {
     createShowHandGame, isLegacyShowHand, isMatchOver as isShowHandMatchOver, leaveSeat,
@@ -40,6 +42,8 @@ interface GameSnapshot {
     missing?: boolean;
     legacy?: boolean;
     board?: AnyBoardState;
+    pool?: PoolState;
+    aim?: Aim;
     mahjong?: MahjongGameState;
     bigTwo?: BigTwoGameState;
     sevens?: SevensGameState;
@@ -322,6 +326,7 @@ export const useFirebase = (initialUserId: string | null) => {
             return openGame(() => boardModule.create(pair, options, Date.now() + serverOffset));
         }
         switch (currentRoom.gameType) {
+            case 'pool': return openGame(() => createPool(seats));
             case 'sevens':
                 if (seats.length !== tableSizeOf('sevens', currentRoom.options)) {
                     notify('牌七桌的人數與設定不符，請重新確認');
@@ -363,7 +368,18 @@ export const useFirebase = (initialUserId: string | null) => {
             if (!data) { setSnapshot({ id, missing: true }); return; }
             const boardModule = gameType && boardModuleFor(gameType);
             try {
-                if (gameType === 'show_hand' && data.game === 'show_hand') setSnapshot({ id, showHand: normalizeShowHandState(data) });
+                if (gameType === 'pool' && data.kind === 'pool') {
+                    const pool = normalizePool(data);
+                    // 瞄準只改變球桿，保留原本的球局參照，避免反覆運算上一桿動畫。
+                    const aim = readAim(data.aim, pool);
+                    setSnapshot(prev => {
+                        const old = prev?.id === id ? prev.pool : null;
+                        const unchanged = old && old.status === pool.status && old.shot === pool.shot
+                            && old.last?.at === pool.last?.at;
+                        return { id, aim, pool: unchanged ? old : pool };
+                    });
+                }
+                else if (gameType === 'show_hand' && data.game === 'show_hand') setSnapshot({ id, showHand: normalizeShowHandState(data) });
                 else if (gameType === 'sevens' && data.kind === 'sevens') setSnapshot({ id, sevens: normalizeSevensState(data) });
                 else if (boardModule && data.kind === boardModule.kind) setSnapshot({ id, board: boardModule.normalize(data) });
                 else if (gameType === 'big_two' && data.turnOrder) setSnapshot({ id, bigTwo: normalizeBigTwoState(data) });
@@ -380,7 +396,7 @@ export const useFirebase = (initialUserId: string | null) => {
     }, [currentGameId, gameType]);
 
     // 上一個寫入者可能在結算後、更新房間狀態前斷線。玩家重新連上後補登結算。
-    const over = !!(boardState?.status === 'ended'
+    const over = !!(game?.pool?.status === 'ended' || boardState?.status === 'ended'
         || (bigTwoState && isBigTwoMatchOver(bigTwoState))
         || (sevensState && isSevensMatchOver(sevensState))
         || (showHandState && isShowHandMatchOver(showHandState))
@@ -612,6 +628,9 @@ export const useFirebase = (initialUserId: string | null) => {
         restartMahjongMatch,
         leaveMahjongMatch,
         toggleReady,
+        poolState: game?.pool,
+        serverNow: clock + serverOffset,
+        poolAim: game?.aim,
         boardState,
         gameMissing: !!game?.missing,
         legacyGame: !!game?.legacy,

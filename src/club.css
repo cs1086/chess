@@ -87,7 +87,7 @@
     .collection {border-top:1px solid #e5c28838;padding:26px 0 44px}
     .features {gap:24px;color:var(--muted);font-size:13px}
     .features svg {width:17px}
-    .game-shelf {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:12px;margin-top:20px}
+    .game-shelf {display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:12px;margin-top:20px}
     .game-shelf button {
         display:grid;justify-items:center;align-content:center;gap:10px;min-height:112px;
         background:linear-gradient(#1b3e35ad,#0e2c26aa);border:1px solid var(--edge);border-radius:13px;
@@ -119,6 +119,11 @@
     &.token-gomoku i:before {inset:4px auto auto 4px;width:12px;height:12px;box-shadow:10px 10px #191817,20px 20px #191817}
     &.token-gomoku i:after {inset:4px auto auto 14px;width:12px;height:12px;box-shadow:10px 10px #fff}
     &.token-army_chess i {border:2px solid #96af80;outline:1px solid #627b52;outline-offset:-4px;box-shadow:0 3px #263b19;border-radius:4px;padding:7px;background:linear-gradient(#648655,#32472a);font-size:16px;color:#f6daa2;transform:rotate(-14deg)}
+    &.token-pool {
+        position:relative;
+        &::before {content:"";position:absolute;width:44px;height:44px;border-radius:50%;background:radial-gradient(ellipse at 35% 16%,#eee 0%,#575858 8%,#191d23 29%,#050710 64%,#172530 75%,#050709 82%);box-shadow:inset 0 -1px 2px #badac7}
+        i {position:relative;font:900 20px/1 Arial,sans-serif;background:#fffbea;color:#15161c;border-radius:50%;width:24px;height:24px;transform:rotate(15deg)}
+    }
     &.token-chess i {font:50px/1 Georgia,serif;color:#ffedcb;text-shadow:0 2px #bf8952}
     &:is(.token-big_two,.token-sevens,.token-show_hand,.token-mahjong) i {
         width:33px;height:43px;background:linear-gradient(140deg,white,#f6e7c5);border-radius:4px;
@@ -227,7 +232,7 @@
 @keyframes spin {to {transform:rotate(1turn)}}
 @media (max-width:1050px) {
     .club {
-        .game-shelf {grid-template-columns:repeat(5,minmax(0,1fr))}
+        .game-shelf {grid-template-columns:repeat(6,minmax(0,1fr))}
         .game-shelf button {min-height:94px;gap:6px}
         .layout {grid-template-columns:minmax(0,1fr) 310px;gap:16px}
         .layout .panel {padding:19px}
@@ -287,8 +292,8 @@
 @media (max-width:420px) {
     .club {
         .features svg {display:none}
-        .game-shelf {gap:5px}
-        .game-shelf button {font-size:11px;letter-spacing:0}
+        .game-shelf {grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+        .game-shelf button {font-size:12px;letter-spacing:0}
         .hall .bar p {max-width:12.5em}
         .settings .form-grid,.form-body .form-grid:not(:has(.switch)) {grid-template-columns:1fr}
     }

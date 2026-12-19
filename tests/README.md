@@ -11,7 +11,7 @@ npm run lint
 npm run build
 ```
 
-`npm test` 會用 esbuild 打包 `tests/*.test.ts`，再執行棋類、牌桌、房間與連線狀態的測試。產物放在 `tests/.build/`。
+`npm test` 會用 esbuild 打包 `tests/*.test.ts`，再執行棋類、牌桌、撞球、房間與連線狀態的測試。產物放在 `tests/.build/`。
 
 ## 多人連線與瀏覽器測試
 
@@ -33,10 +33,17 @@ VITE_DB_EMULATOR_PORT=19037 npm run dev -- --host 127.0.0.1 --port 5390 --strict
 ```sh
 npm run test:presence
 npm run test:ui
+npm run test:pool
 ```
 
 - `test:presence` 用獨立 Firebase 用戶端測試同一 ID 換裝置、主動斷線、重連、多人同時入座和觀戰退出，使用 `demo-chess-presence`。
 - `test:ui` 用已安裝的 Chrome 開啟多個獨立瀏覽環境，測試十款遊戲和多人流程。登入前會檢查開發站是否啟用模擬器。使用 `demo-chess-ui`，桌機與手機截圖保存在 `tests/.build/screens/`。
+- `test:pool` 使用同一個模擬器，測試雙人對戰、觀戰權限、自由球、重新載入、斷線續局、三方球位同步、再戰、單機電腦與同機雙人。直接開啟 [單機球桌](http://127.0.0.1:5390/chess/?practice=pool) 也可以免登入試打。
 - 可以用 `MULTI_ONLY=1 npm run test:ui` 單跑多人流程，或用 `SOLO_ONLY=1 npm run test:ui` 測十款遊戲的電腦補位、規則畫面及觀戰重連。
 
 測試完畢後，在啟動服務的終端機按 Ctrl+C 結束。正式建置不會啟用模擬器。這些測試不涵蓋正式 Firebase 規則、實機網路品質和所有遊戲變體。
+
+
+## 連線錯誤畫面
+
+確認本機已有 Firebase 環境設定，執行 `npm run build` 後用 `npm run preview -- --host 127.0.0.1 --port 5391 --strictPort` 啟動預覽，另開終端機執行 `npm run test:connection`。測試會先攔截所有對外連線，模擬資料庫停用、其他 423 回應與資料庫恢復，並確認能從暫停頁進入同機雙人。
