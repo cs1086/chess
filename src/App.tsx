@@ -1,185 +1,86 @@
-
-import React, { useState, useEffect } from 'react';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
 import { useFirebase, SESSION_KICKED_KEY, USER_ID_KEY } from './hooks/useFirebase';
 import { Auth } from './components/Auth/Auth';
-import { SessionKicked } from './components/Auth/SessionKicked';
+import { Connection, SessionKicked } from './components/Auth/SessionKicked';
 import { Toast } from './components/Common/Toast';
 import { Lobby } from './components/Home/Lobby';
 import { RoomWaiting } from './components/Room/RoomWaiting';
-import { Game } from './components/Game/Game';
-import { MahjongGame } from './components/Mahjong/MahjongGame';
-import { BigTwoGame } from './components/BigTwo/BigTwoGame';
+import { BoardGameView } from './games/BoardGameView';
+import { isBoardGame } from './games/registry';
+import { GameLoading } from './components/GameLoading';
 
+const SevensGame = lazy(() => import('./games/sevens/ui/SevensGame').then(m => ({ default: m.SevensGame })));
+const ShowHandGame = lazy(() => import('./games/showhand/ui/ShowHandGame').then(m => ({ default: m.ShowHandGame })));
+const MahjongGame = lazy(() => import('./components/Mahjong/MahjongGame').then(m => ({ default: m.MahjongGame })));
+const BigTwoGame = lazy(() => import('./components/BigTwo/BigTwoGame').then(m => ({ default: m.BigTwoGame })));
 
-const App: React.FC = () => {
-  const [storedUserId, setStoredUserId] = useState<string | null>(() => localStorage.getItem(USER_ID_KEY));
-  // 這個分頁的帳號被別的裝置或分頁接手了：不連線，只顯示提示
-  const [sessionKicked] = useState(() => !!storedUserId && sessionStorage.getItem(SESSION_KICKED_KEY) === storedUserId);
-  const {
-    user,
-    leaderboard,
-    messages,
-    gameState,
-    mahjongState,
-    bigTwoState,
-    isAdmin,
-    currentRoom,
-    isInLobby,
-    lobbyRooms,
-    notice,
-    clearNotice,
-    logout,
-    leaveSpectating,
-    leaveBigTwoMatch,
-    restartBigTwoMatch,
-    bigTwoAwayIds,
-    createRoom,
-    joinRoom,
-    leaveRoom,
-    kickPlayer,
-    startGame,
-    sendMessage,
-    handleMove,
-    handleFlip,
-    surrender,
-    requestRematch,
-    exitGame,
-    clearGames,
-    clearUsers,
-    clearStats,
-    currentGameId,
-    restartMahjongMatch,
-    leaveMahjongMatch,
-    toggleReady
-  } = useFirebase(sessionKicked ? null : storedUserId);
+export default function App() {
+  const [id, setId] = useState(() => localStorage.getItem(USER_ID_KEY));
+  const kicked = !!id && sessionStorage.getItem(SESSION_KICKED_KEY) === id;
+  const session = useFirebase(kicked ? null : id);
+  const { user, connected, roomsLoaded, loginError, notice, currentRoom, leaderboard, logout } = session;
 
-  useEffect(() => {
-    if (storedUserId) {
-      localStorage.setItem(USER_ID_KEY, storedUserId);
-    }
-  }, [storedUserId]);
+  if (kicked) {
+    return <SessionKicked userId={id} onResume={() => {
+      sessionStorage.removeItem(SESSION_KICKED_KEY);
+      location.reload();
+    }} onLogout={logout} />;
+  }
 
-  const handleLogin = (id: string) => {
-    setStoredUserId(id);
+  if (!id) return <Auth onLogin={value => {
+    localStorage.setItem(USER_ID_KEY, value);
+    setId(value);
+  }} leaderboard={leaderboard} />;
+
+  if (!user || !roomsLoaded) return <Connection error={loginError ?? (connected === false ? '連線時間過長，請檢查網路。系統會繼續嘗試連線。' : null)} onLogout={logout} />;
+
+  const blocked = !connected || !!loginError;
+  return <>
+    <div inert={blocked}>
+      {currentRoom ? currentRoom.status === 'waiting' ?
+        <RoomWaiting room={currentRoom} currentUser={user} records={session.records} presence={session.presence}
+          messages={session.messages} onLeave={session.leaveRoom} onStartGame={session.startGame}
+          onKickUser={session.kickPlayer} onSendMessage={session.sendMessage} onToggleReady={session.toggleReady}
+          onTakeSeat={() => session.joinRoom(currentRoom.id)} onChangeSettings={session.updateRoomSettings} />
+        : <Match session={session} />
+        : <Lobby user={user} rooms={session.lobbyRooms} leaderboard={leaderboard}
+            onCreateRoom={session.createRoom} onJoinRoom={session.joinRoom}
+            onClearGames={session.clearGames} onClearUsers={session.clearUsers}
+            onClearStats={session.clearStats} onLogout={logout} isAdmin={session.isAdmin} />}
+    </div>
+    {notice && <Toast key={notice.id} text={notice.text} onDone={session.clearNotice} />}
+    {blocked && <Connection reconnecting error={loginError} onLogout={logout} />}
+  </>;
+}
+
+function Match({ session: s }: { session: ReturnType<typeof useFirebase> }) {
+  const { currentRoom: room, currentGameId: gameId, user, serverOffset, connected } = s;
+  if (!room || !user) return null;
+  const presentIds = room.players.map(p => p.id);
+  const seated = presentIds.includes(user.id);
+  const loading = <GameLoading key={gameId} missing={!gameId || s.gameMissing} legacy={s.legacyGame}
+    seated={seated} onBack={seated ? s.exitGame : s.leaveSpectating} />;
+  if (!gameId) return loading;
+  const common = {
+    gameId, userId: user.id, serverOffset, connected: connected === true && !s.loginError,
+    onBackToRoom: seated ? s.exitGame : s.leaveSpectating,
   };
-
-  if (sessionKicked && storedUserId) {
-    return (
-      <SessionKicked
-        userId={storedUserId}
-        onResume={() => { sessionStorage.removeItem(SESSION_KICKED_KEY); window.location.reload(); }}
-        onLogout={() => { sessionStorage.removeItem(SESSION_KICKED_KEY); localStorage.removeItem(USER_ID_KEY); window.location.reload(); }}
-      />
-    );
+  const table = { ...common, roomId: room.id, hostId: room.hostId, spectating: !seated, presentIds };
+  let view: ReactNode = loading;
+  if (room.gameType === 'mahjong' && s.mahjongState) {
+    view = <MahjongGame {...table} state={s.mahjongState} onLeave={s.leaveMahjongMatch} onRestart={s.restartMahjongMatch} />;
+  } else if (room.gameType === 'big_two' && s.bigTwoState) {
+    view = <BigTwoGame {...table} state={s.bigTwoState} awayIds={s.bigTwoAwayIds}
+      onLeave={s.leaveBigTwoMatch} onRestart={s.restartBigTwoMatch} />;
+  } else if (room.gameType === 'sevens' && s.sevensState) {
+    view = <SevensGame {...table} state={s.sevensState} awayIds={s.sevensAwayIds}
+      onLeave={s.leaveSevensMatch} onRestart={s.restartSevensMatch} />;
+  } else if (room.gameType === 'show_hand' && s.showHandState) {
+    view = <ShowHandGame {...table} state={s.showHandState} awayIds={s.showHandAwayIds}
+      onLeave={s.leaveShowHandMatch} onRestart={s.restartShowHandMatch} />;
+  } else if (isBoardGame(room.gameType) && s.boardState) {
+    view = <BoardGameView {...common} room={room} state={s.boardState} awayMs={s.boardAwayMs}
+      onLeave={s.leaveBoardGame} onRestart={s.restartBoardGame} />;
   }
-
-  const toast = notice && <Toast key={notice.id} text={notice.text} onDone={clearNotice} />;
-  const withToast = (view: React.ReactNode) => <>{view}{toast}</>;
-
-  if (!storedUserId || !user) {
-    return withToast(<Auth onLogin={handleLogin} leaderboard={leaderboard} />);
-  }
-
-  // Game Mode
-  if (currentRoom && (currentRoom.status === 'playing' || currentRoom.status === 'ended')) {
-    if (currentRoom.gameType === 'chinese_dark_chess' && gameState) {
-      const seated = gameState.players.red?.id === user.id || gameState.players.black?.id === user.id;
-      return withToast(
-        <Game
-          gameState={gameState}
-          currentUserId={user.id}
-          spectators={currentRoom.spectators}
-          onMove={handleMove}
-          onFlip={handleFlip}
-          onSurrender={surrender}
-          onRematch={requestRematch}
-          onExit={seated ? exitGame : leaveSpectating}
-        />
-      );
-    } else if (currentRoom.gameType === 'mahjong' && mahjongState && currentGameId) {
-      return withToast(
-        <MahjongGame
-          key={currentGameId}
-          state={mahjongState}
-          gameId={currentGameId}
-          roomId={currentRoom.id}
-          hostId={currentRoom.hostId}
-          userId={user.id}
-          spectating={!currentRoom.players.some(p => p.id === user.id)}
-          presentIds={(currentRoom.players || []).map(p => p.id)}
-          onLeave={leaveMahjongMatch}
-          onRestart={restartMahjongMatch}
-          onBackToRoom={exitGame}
-        />
-      );
-    } else if (currentRoom.gameType === 'big_two' && bigTwoState && currentGameId) {
-      return withToast(
-        <BigTwoGame
-          key={currentGameId}
-          state={bigTwoState}
-          gameId={currentGameId}
-          roomId={currentRoom.id}
-          hostId={currentRoom.hostId}
-          userId={user.id}
-          spectating={!currentRoom.players.some(p => p.id === user.id)}
-          presentIds={(currentRoom.players || []).map(p => p.id)}
-          awayIds={bigTwoAwayIds}
-          onLeave={leaveBigTwoMatch}
-          onRestart={restartBigTwoMatch}
-          onBackToRoom={exitGame}
-        />
-      );
-    } else {
-      // Placeholder for other games
-      return withToast(
-        <div className="flex flex-col items-center justify-center min-h-screen bg-[#f8f1e7] text-[#5c3a1e]">
-          <h1 className="text-3xl font-bold mb-4">開發中</h1>
-          <p className="mb-8">此遊戲模式尚未實作。</p>
-          <button
-            onClick={() => {
-              console.log("App: Exit button clicked");
-              exitGame();
-            }}
-            className="px-6 py-2 bg-[#8b5a2b] text-white rounded-lg hover:bg-[#6d4621]"
-          >
-            離開遊戲
-          </button>
-        </div>
-      );
-    }
-  }
-
-  // Room Waiting Mode
-  if (currentRoom && !isInLobby) {
-    return withToast(
-      <RoomWaiting
-        room={currentRoom}
-        currentUser={user}
-        messages={messages}
-        onLeave={leaveRoom}
-        onStartGame={startGame}
-        onKickUser={kickPlayer}
-        onSendMessage={sendMessage}
-        onToggleReady={toggleReady}
-        onTakeSeat={() => joinRoom(currentRoom.id)}
-      />
-    );
-  }
-
-  // Lobby Mode
-  return withToast(
-    <Lobby
-      user={user}
-      rooms={lobbyRooms}
-      onCreateRoom={createRoom}
-      onJoinRoom={joinRoom}
-      onClearGames={clearGames}
-      onClearUsers={clearUsers}
-      onClearStats={clearStats}
-      onLogout={logout}
-      isAdmin={isAdmin}
-    />
-  );
-};
-
-export default App;
+  return <Suspense key={gameId} fallback={loading}>{view}</Suspense>;
+}

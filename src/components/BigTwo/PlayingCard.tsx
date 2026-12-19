@@ -1,3 +1,4 @@
+import { CardPips } from './CardPips';
 import React from 'react';
 import { Crown, Gem, Swords } from 'lucide-react';
 import type { BigTwoCard } from '../../types';
@@ -13,6 +14,7 @@ interface PlayingCardProps {
     /** 桌上目前最大的那手 */
     top?: boolean;
     interactive?: boolean;
+    onToggle?: () => void;
     className?: string;
     style?: React.CSSProperties;
 }
@@ -20,7 +22,7 @@ interface PlayingCardProps {
 const COURT_ICON: Record<number, typeof Crown> = { 11: Swords, 12: Gem, 13: Crown };
 
 /** 一張撲克牌（全部用 CSS 畫，依 size 等比例縮放） */
-export const PlayingCard = React.memo(function PlayingCard({ card, size, selected, dim, top, interactive, className = '', style }: PlayingCardProps) {
+export const PlayingCard = React.memo(function PlayingCard({ card, size, selected, dim, top, interactive, onToggle, className = '', style }: PlayingCardProps) {
     const [w, h] = CARD_SIZES[size];
     const box = { '--cw': `${w}px`, '--ch': `${h}px`, ...style } as React.CSSProperties;
     if (!card) return <div className={`bt-card bt-back ${className}`} style={box} />;
@@ -45,7 +47,15 @@ export const PlayingCard = React.memo(function PlayingCard({ card, size, selecte
         </>
     );
     return (
-        <div className={classes} style={box} data-card={card.id} aria-label={`${suit}${label}`}>
+        <div className={classes} style={box} data-card={card.id} aria-label={`${suit}${label}`}
+            role={interactive ? 'button' : undefined} tabIndex={interactive ? 0 : undefined}
+            aria-pressed={interactive ? !!selected : undefined}
+            onKeyDown={interactive ? e => {
+                if (e.key !== ' ' && e.key !== 'Enter') return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.repeat) onToggle?.();
+            } : undefined}>
             <div className="bt-corner">{corner}</div>
             <div className="bt-center">
                 {Court ? (
@@ -55,6 +65,8 @@ export const PlayingCard = React.memo(function PlayingCard({ card, size, selecte
                     </div>
                 ) : card.rank === 14 ? (
                     <div className="bt-ace"><span className="bt-pip">{suit}</span></div>
+                ) : size === 'lg' ? (
+                    <CardPips rank={card.rank === 15 ? 2 : card.rank} suit={suit} />
                 ) : (
                     <span className="bt-pip">{suit}</span>
                 )}

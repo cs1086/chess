@@ -841,6 +841,7 @@ export function normalizeBigTwoState(raw: unknown): BigTwoGameState {
     const last = asRecord(data.lastPlay);
     const lastCards = readCards(last.cards);
     return {
+        ...(typeof data.turnStartedAt === 'number' ? { turnStartedAt: data.turnStartedAt } : {}),
         version: asNumber(data.version, 0),
         players,
         turnOrder: toArray<string>(data.turnOrder),

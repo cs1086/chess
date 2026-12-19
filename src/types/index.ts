@@ -1,49 +1,3 @@
-export type PieceType = 'king' | 'advisor' | 'elephant' | 'rook' | 'knight' | 'cannon' | 'pawn';
-export type PieceColor = 'red' | 'black';
-
-export interface Piece {
-  id: string;
-  type: PieceType;
-  color: PieceColor;
-  isFlipped: boolean;
-  position: number; // 0-31
-}
-
-export interface GameState {
-  board: (Piece | null)[];
-  currentPlayer: PieceColor | null;
-  players: {
-    red?: PlayerInfo;
-    black?: PlayerInfo;
-  };
-  gameStatus: 'waiting' | 'playing' | 'ended';
-  winner?: PieceColor;
-  lastMove?: {
-    from: number;
-    to: number;
-    type: 'move' | 'capture' | 'flip';
-  };
-  turnStartTime?: number;
-  capturedPieces?: {
-    red: Piece[];
-    black: Piece[];
-  };
-  rematch?: {
-    red?: boolean;
-    black?: boolean;
-  };
-  spectators?: UserProfile[];
-  endReason?: 'normal' | 'surrender' | 'runaway';
-  isColorAssigned?: boolean;
-}
-
-export interface PlayerInfo {
-  id: string;
-  name: string;
-  wins: number;
-  losses: number;
-}
-
 export interface UserProfile {
   id: string;
   name: string;
@@ -92,6 +46,7 @@ export type GameType =
 
 export interface Room {
   id: string;
+  messages?: Record<string, ChatMessage>;
   hostId: string;
   gameType: GameType;
   password?: string;
@@ -107,6 +62,8 @@ export interface Room {
   activeGameId?: string;
   /** 被房主請出的人（id → 時間），讓被請出的人知道原因；再加入時移除 */
   kicked?: Record<string, number>;
+  /** 遊戲設定（時間、電腦棋力、規則變體），見 games/options.ts */
+  options?: Record<string, string>;
 }
 
 // --- Mahjong Types ---
@@ -183,6 +140,7 @@ export interface MahjongScoring {
 }
 
 export interface MahjongGameState {
+  turnStartedAt?: number;
   players: MahjongPlayer[];
   wallCount: number;
   wall: MahjongTile[];
@@ -304,6 +262,7 @@ export interface BigTwoSettlement {
 }
 
 export interface BigTwoGameState {
+  turnStartedAt?: number;
   /** 規則版本：2 是台灣規則重寫後的牌局；改版前的舊牌局沒有這個欄位 */
   version: number;
   players: BigTwoPlayer[];

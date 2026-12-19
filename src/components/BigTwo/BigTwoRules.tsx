@@ -42,22 +42,22 @@ const TABS = ['基本規則', '牌型大小', '計分', '操作說明'] as const
 
 export const BigTwoRules: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const [tab, setTab] = useState<(typeof TABS)[number]>('基本規則');
-    useModalKeys(onClose);
+    const dialogRef = useModalKeys(onClose);
     const b = (text: string) => <b className="text-[#ffd54a]">{text}</b>;
     return (
         <div className="absolute inset-0 z-[70] bg-black/60 grid place-items-center mj-fade-in" onClick={onClose}>
-            <div className="mj-panel mj-pop rounded-2xl w-[860px] h-[620px] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="大老二規則" className="mj-panel mj-pop rounded-2xl w-[860px] h-[620px] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center gap-2 px-5 pt-4 pb-3 border-b border-[#e9c46a]/20">
                     <div className="text-[22px] font-black text-[#ffe7a8] mr-4">台灣大老二</div>
                     {TABS.map(t => (
-                        <button key={t} className={`px-4 h-9 rounded-full text-[15px] font-bold transition ${tab === t ? 'bg-[#e9c46a] text-[#2a1d08]' : 'text-[#e9dcc0] hover:bg-white/10'}`} onClick={() => setTab(t)}>
+                        <button key={t} aria-pressed={tab === t} className={`px-4 h-9 rounded-full text-[15px] font-bold transition ${tab === t ? 'bg-[#e9c46a] text-[#2a1d08]' : 'text-[#e9dcc0] hover:bg-white/10'}`} onClick={() => setTab(t)}>
                             {t}
                         </button>
                     ))}
                     <span className="flex-1" />
                     <button className="mj-icon-btn justify-center" style={{ width: 36, height: 36, padding: 0 }} onClick={onClose} title="關閉"><X size={18} /></button>
                 </div>
-                <div className="flex-1 overflow-y-auto mj-scroll px-6 py-4 text-[15px] leading-[1.75] text-[#efe3c6]">
+                <div key={tab} tabIndex={0} className="flex-1 overflow-y-auto mj-scroll px-6 py-4 text-[15px] leading-[1.75] text-[#efe3c6]">
                     {tab === '基本規則' && (
                         <div className="space-y-3">
                             <div className="flex items-center gap-5">

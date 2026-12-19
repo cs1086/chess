@@ -107,8 +107,8 @@ export const CenterConsole = React.memo(function CenterConsole({ state, seatPos,
             style={{
                 width: 180,
                 height: 180,
-                background: 'radial-gradient(circle at 50% 35%, #2d3b34 0%, #17211c 60%, #0c120f 100%)',
-                boxShadow: '0 0 0 2px #b8893a, 0 0 0 5px #3a2614, 0 12px 30px rgba(0,0,0,.55), inset 0 2px 10px rgba(255,255,255,.06)',
+                background: 'radial-gradient(circle at 50% 35%, #22443c, #102a28 60%, #0b211f)',
+                boxShadow: '0 0 0 2px #cead72, 0 0 0 5px #0e2925, 0 12px 30px #051d18a0, inset 0 0 0 8px #0b211f, inset 0 0 0 9px #cead7240',
             }}
         >
             {activeSeat !== null && seatPos[activeSeat] && (

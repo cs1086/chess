@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import { ref, runTransaction, update } from 'firebase/database';
+import { ref, runTransaction, serverTimestamp } from 'firebase/database';
+import { nextTurnStamp, tableTurnStart } from '../utils/tableClock';
 import { db } from '../firebase/config';
+import { setMatchStatus } from '../firebase/setMatchStatus';
 import type { MahjongGameState } from '../types';
 import {
     claimChi, claimHu, claimKong, claimPong, declareSelfKong, discardTile, drawTile, getNextRoundInfo,
@@ -23,24 +25,6 @@ const BACKUP_DELAY_MS = 3000;
 /** 每局一開始先等骰子動畫播完，電腦和托管才出手 */
 const DEAL_INTRO_MS = 1800;
 
-/**
- * 這個瀏覽器第一次看到某個回合的時間。同一個回合永遠回傳同一個值，
- * 所以可以在 render 時呼叫；倒數和代打都從這個時間開始算。
- */
-const firstSeen = new Map<string, number>();
-function firstSeenAt(key: string): number {
-    let t = firstSeen.get(key);
-    if (t === undefined) {
-        t = Date.now();
-        firstSeen.set(key, t);
-        if (firstSeen.size > 500) {
-            const oldest = firstSeen.keys().next().value;
-            if (oldest !== undefined) firstSeen.delete(oldest);
-        }
-    }
-    return t;
-}
-
 export type MahjongTurnPhase = 'draw' | 'discard' | 'claim' | 'result';
 
 export interface MahjongTurn {
@@ -48,7 +32,7 @@ export interface MahjongTurn {
     actorId: string | null;
     phase: MahjongTurnPhase;
     limitMs: number;
-    /** 這個回合的倒數從什麼時候開始（這個瀏覽器第一次看到它的時間；每局第一手再加上骰子動畫） */
+    /** 這個回合的倒數從什麼時候開始（依伺服器時間；每局第一手再加上骰子動畫） */
     startedAt: number;
 }
 
@@ -71,14 +55,15 @@ export async function commitMahjongAction(
             run.before = normalizeMahjongState(current);
             run.after = action(run.before) ?? undefined;
             if (!run.after) return; // 動作不合法：放棄
-            return toFirebaseValue(run.after);
+            const turnStartedAt = nextTurnStamp(run.before.turnStartedAt, describeTurn(run.before).key, describeTurn(run.after).key, serverTimestamp);
+            return toFirebaseValue({ ...run.after, turnStartedAt });
         });
         const { before, after } = run;
         if (!result.committed || !before || !after) return null;
         // 房間狀態跟著「一將」走：局與局之間仍是進行中（大廳顯示觀戰），整將打完才算結束
         const matchOver = (s: MahjongGameState) => s.gameStatus === 'ended' && getNextRoundInfo(s).matchOver;
         if (roomId && matchOver(before) !== matchOver(after)) {
-            await update(ref(db, `rooms/${roomId}`), { status: matchOver(after) ? 'ended' : 'playing' });
+            await setMatchStatus(roomId, gameId, matchOver(after) ? 'ended' : 'playing');
         }
         return after;
     } catch (err) {
@@ -89,7 +74,7 @@ export async function commitMahjongAction(
 
 function describeTurn(state: MahjongGameState): Omit<MahjongTurn, 'startedAt'> {
     if (state.gameStatus === 'ended') {
-        return { key: `end:${state.round}:${state.lianZhuangCount}:${state.eventSeq}`, actorId: null, phase: 'result', limitMs: RESULT_LIMIT_MS };
+        return { key: `end:${state.round}:${state.lianZhuangCount}`, actorId: null, phase: 'result', limitMs: RESULT_LIMIT_MS };
     }
     const actorId = getPendingActorId(state);
     const kind = pendingKind(state);
@@ -109,6 +94,8 @@ function describeTurn(state: MahjongGameState): Omit<MahjongTurn, 'startedAt'> {
 }
 
 interface ControllerOptions {
+    connected?: boolean | null;
+    serverOffset?: number;
     state: MahjongGameState | null;
     gameId: string | null;
     roomId: string | undefined;
@@ -123,7 +110,7 @@ interface ControllerOptions {
  * 電腦和沒反應的玩家由房主的瀏覽器代打；房主也不在時，其他玩家的瀏覽器晚幾秒接手。
  * 每個動作都用 transaction 檢查過才寫入，所以多個瀏覽器同時代打也只會生效一次。
  */
-export function useMahjongController({ state, gameId, roomId, hostId, userId, presentIds }: ControllerOptions) {
+export function useMahjongController({ state, gameId, roomId, hostId, connected = true, serverOffset = 0, userId, presentIds }: ControllerOptions) {
     const presentKey = presentIds.join('|');
     const described = useMemo(() => (state ? describeTurn(state) : null), [state]);
     const turnKey = described ? `${gameId}|${described.key}` : null;
@@ -131,8 +118,8 @@ export function useMahjongController({ state, gameId, roomId, hostId, userId, pr
         if (!state || !described || !turnKey) return null;
         // 每局第一手：倒數從骰子動畫播完才開始
         const fresh = state.gameStatus === 'playing' && state.players.every(p => (p.discardCount || 0) === 0 && (p.melds || []).length === 0);
-        return { ...described, startedAt: firstSeenAt(turnKey) + (fresh ? DEAL_INTRO_MS : 0) };
-    }, [state, described, turnKey]);
+        return { ...described, startedAt: tableTurnStart(turnKey, state.turnStartedAt, serverOffset) + (fresh ? DEAL_INTRO_MS : 0) };
+    }, [state, described, turnKey, serverOffset]);
 
     const commit = useCallback(
         (action: (s: MahjongGameState) => MahjongGameState | null) =>
@@ -143,13 +130,14 @@ export function useMahjongController({ state, gameId, roomId, hostId, userId, pr
     /** 玩家自己的動作：順便把超時次數歸零 */
     const act = useCallback(
         (action: (s: MahjongGameState, me: string) => MahjongGameState | null) => {
-            if (!userId) return Promise.resolve(null);
+            if (!connected || !userId || !turn) return Promise.resolve(null);
             return commit(s => {
+                if (describeTurn(s).key !== turn.key) return null;
                 const next = action(s, userId);
                 return next ? markActive(next, userId) : null;
             });
         },
-        [commit, userId]
+        [commit, userId, turn, connected]
     );
 
     const actions = useMemo(() => ({
@@ -167,7 +155,7 @@ export function useMahjongController({ state, gameId, roomId, hostId, userId, pr
 
     // 驅動：電腦出手、托管、超時、自己摸牌、自動開下一局
     useEffect(() => {
-        if (!state || !turn || !gameId || !userId) return;
+        if (!connected || !state || !turn || !gameId || !userId) return;
         const mySeat = state.players.findIndex(p => p.id === userId);
         const amHost = hostId === userId;
         if (mySeat < 0 && !amHost) return; // 觀戰的人不出手
@@ -207,9 +195,12 @@ export function useMahjongController({ state, gameId, roomId, hostId, userId, pr
                 action = s => runTimeoutStep(s, actorId);
             }
         }
-        const timer = setTimeout(() => { commit(action); }, delay);
+        // 斷線時的倒數可能在恢復連線後才送達，此時當事人可能已再次輪到，須核對原回合。
+        const timer = setTimeout(() => {
+            void commit(s => describeTurn(s).key === turn.key ? action(s) : null);
+        }, delay);
         return () => clearTimeout(timer);
-    }, [state, turn, gameId, userId, hostId, presentKey, commit]);
+    }, [connected, state, turn, gameId, userId, hostId, presentKey, commit]);
 
     return { turn, actions };
 }

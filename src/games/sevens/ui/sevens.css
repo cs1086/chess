@@ -1,0 +1,202 @@
+/* 牌七的四列牌桌與記號，沿用大老二的撲克牌及麻將控制項 */
+.sv-felt {
+  --felt-light: #216457;
+  --felt-mid: #104a41;
+  --felt-dark: #072d2a;
+}
+
+/* ---------- 牌桌：四列 A～K ---------- */
+
+.sv-board {
+  display: flex;
+  flex-direction: column;
+}
+.sv-board::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  right: -7px;
+  bottom: -2px;
+  border-radius: 16px;
+  background: #031e1a69;
+  border: 1px solid rgba(255, 220, 150, 0.13);
+  box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+.sv-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.sv-row-label {
+  flex: none;
+  text-align: center;
+  font-size: 28px;
+  line-height: 1;
+  color: rgba(255, 246, 223, 0.88);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  transition: opacity 0.3s;
+}
+.sv-row-label.is-red { color: #ff8080; }
+.sv-row:not(.is-open) .sv-row-label { opacity: 0.42; }
+
+.sv-cell {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.sv-slot {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 5px;
+  border: 1.5px dashed rgba(190, 236, 206, .24);
+  background: rgba(0, 0, 0, 0.12);
+  color: rgba(226, 245, 228, .36);
+  font: 800 16px/1 Georgia, 'Times New Roman', serif;
+  display: grid;
+  place-items: center;
+  transition: background 0.15s, transform 0.15s, border-color 0.15s;
+}
+.sv-slot.is-open {
+  border-style: solid;
+  border-color: rgba(255, 213, 74, 0.4);
+  background: rgba(255, 213, 74, 0.07);
+  color: rgba(255, 231, 168, 0.7);
+}
+.sv-slot.is-target {
+  border: 2px solid #ffd54a;
+  background: rgba(255, 213, 74, 0.22);
+  color: #fff3c4;
+  cursor: pointer;
+  animation: sv-target 1.4s ease-in-out infinite;
+}
+.sv-slot.is-target:hover { background: rgba(255, 213, 74, 0.38); transform: translateY(-2px); }
+.sv-slot.is-focus {
+  border-color: #fff;
+  background: rgba(255, 213, 74, 0.42);
+  animation: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6), 0 0 18px rgba(255, 213, 74, 0.9);
+}
+@keyframes sv-target {
+  0%, 100% { box-shadow: 0 0 5px rgba(255, 213, 74, 0.3); }
+  50% { box-shadow: 0 0 16px rgba(255, 213, 74, 0.85); }
+}
+
+/* 斬龍：封閉的花色整列變暗，右邊蓋一個「斬」 */
+.sv-row.is-closed .sv-cell { filter: brightness(0.72) saturate(0.7); }
+.sv-chop-stamp {
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  transform: translateY(-50%) rotate(-12deg);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff;
+  background: rgba(150, 70, 220, 0.85);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+/* ---------- 牌 ---------- */
+
+/* 7：金色內框 */
+.bt-card.sv-seven {
+  background: linear-gradient(160deg, #fffdf5 0%, #fbf3dc 55%, #f0e0b6 100%);
+  box-shadow: inset 0 0 0 0.03em #fff, inset 0 0 0 0.045em #d9a93a, 0 0 0 1px rgba(80, 55, 10, 0.45), 0 0.05em 0.12em rgba(0, 0, 0, 0.38);
+}
+/* 牌桌上最後打出的牌 */
+.bt-card.sv-last {
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 0.035em #ffd54a, 0 0 0.22em 0.05em rgba(255, 213, 74, 0.75), 0 0.05em 0.12em rgba(0, 0, 0, 0.38);
+}
+/* 輪到自己時可以出的牌：跳起來、綠光 */
+.bt-card.sv-playable {
+  transform: translateY(-0.1em);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 0.025em #7ee89a, 0 0 0.14em 0.02em rgba(100, 225, 135, 0.75), 0 0.06em 0.14em rgba(0, 0, 0, 0.4);
+}
+.bt-card.sv-playable.is-interactive:hover { transform: translateY(-0.14em); }
+.bt-card.sv-playable.is-selected,
+.bt-card.sv-playable.is-selected:hover {
+  transform: translateY(-0.27em);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 0.025em #f5c443, 0 0 0.14em 0.02em rgba(245, 196, 67, 0.85), 0 0.08em 0.16em rgba(0, 0, 0, 0.4);
+}
+/* 自己知道接不上的牌 */
+.sv-dead-tag {
+  position: absolute;
+  right: 0.06em;
+  bottom: 0.06em;
+  font-size: 0.17em;
+  font-weight: 900;
+  line-height: 1.1;
+  padding: 0.08em 0.26em;
+  border-radius: 0.3em;
+  color: #fff;
+  background: #a8261d;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+/* ---------- 座位 ---------- */
+
+.sv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.1);
+  color: #efe3c6;
+}
+.sv-chip.is-cover { background: rgba(255, 120, 170, 0.18); color: #ffc4dc; }
+.sv-chip.is-bot { background: rgba(120, 200, 160, 0.18); color: #b6f0cf; }
+.sv-chip.is-auto { background: rgba(255, 213, 74, 0.2); color: #ffe7a8; }
+.sv-chip.is-away { background: rgba(255, 110, 90, 0.2); color: #ffb3a8; }
+.sv-chip.is-done { background: rgba(80, 200, 120, 0.25); color: #a8f5b8; }
+.sv-pop { animation: sv-pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
+@keyframes sv-pop {
+  0% { transform: scale(1.45); background: rgba(255, 120, 170, 0.6); }
+  100% { transform: none; }
+}
+.sv-starter {
+  position: absolute;
+  right: -7px;
+  bottom: -5px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 900;
+  color: #1b2230;
+  background: linear-gradient(160deg, #fffdf5, #f0e0b6);
+  border: 1px solid #d9a93a;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+/* 出牌列 */
+.sv-actions .sv-status,
+.sv-actions .sv-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv-slot.is-target, .sv-pop {
+    animation: none !important;
+  }
+}

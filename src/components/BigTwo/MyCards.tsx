@@ -75,8 +75,8 @@ export const MyCards = React.memo(function MyCards({ cards, selected, onSelect, 
 
     return (
         <div
-            className="flex items-end"
-            style={{ touchAction: 'none', paddingTop: 34 }}
+            className="poker-hand flex items-end"
+            style={{ gridTemplateColumns: `repeat(${n > 9 ? Math.ceil(n / 2) : Math.max(n, 1)}, 70px)`, touchAction: 'none', paddingTop: 34 }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
         >
@@ -86,6 +86,7 @@ export const MyCards = React.memo(function MyCards({ cards, selected, onSelect, 
                     card={faceUp ? c : null}
                     size="lg"
                     interactive={interactive}
+                    onToggle={() => { apply(c.id, !selected.has(c.id)); playCardSound('select'); }}
                     selected={interactive && selected.has(c.id)}
                     className={dealing ? 'bt-deal-in' : undefined}
                     style={{ marginLeft: i === 0 ? 0 : step - CARD_W, zIndex: i, ...(dealing ? { animationDelay: `${250 + i * 55}ms` } : {}) }}

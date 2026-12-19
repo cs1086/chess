@@ -1,0 +1,324 @@
+/* 圍棋：棋盤與棋子。--s 是棋子直徑（19 路約 29px、13 路約 41px、9 路約 59px） */
+
+.go-board {
+  position: relative;
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.55));
+}
+.go-board-svg { position: absolute; inset: 0; }
+.go-layer {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.go-layer.is-live { cursor: pointer; }
+
+.go-stone,
+.go-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+/* 棋子：黑子是霧面的那智黑石、白子是蛤碁石般的乳白（亮點畫在背景裡，::before／::after 留給標記） */
+.go-stone {
+  width: var(--s);
+  height: var(--s);
+  margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  border-radius: 50%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  animation: go-drop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+}
+.go-b {
+  background:
+    radial-gradient(ellipse 34% 22% at 36% 26%, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 100%),
+    radial-gradient(circle at 34% 28%, #6f7682 0%, #343940 22%, #14161a 58%, #050607 100%);
+  box-shadow:
+    1px 3px 4px rgba(0, 0, 0, 0.55),
+    0 1px 1px rgba(0, 0, 0, 0.4),
+    inset -2px -3px 5px rgba(0, 0, 0, 0.65),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.15);
+}
+.go-w {
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #f8f6f0 34%, #e3dfd5 72%, #c3bdaf 100%);
+  box-shadow:
+    1px 3px 4px rgba(0, 0, 0, 0.42),
+    0 1px 1px rgba(0, 0, 0, 0.3),
+    inset -2px -3px 5px rgba(120, 108, 90, 0.42),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.95);
+}
+
+/* 手順數字 */
+.go-stone span {
+  position: relative;
+  z-index: 1;
+  font-size: calc(var(--s) * 0.46);
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+}
+.go-stone span.is-3 { font-size: calc(var(--s) * 0.36); letter-spacing: -1px; }
+.go-b span { color: #f3efe6; }
+.go-w span { color: #1d1b18; }
+.go-stone.is-last span { color: #ff5a46; }
+.go-w.is-last span { color: #d42a17; }
+
+/* 最後一手：圓圈（顯示手順時改成紅字） */
+.go-stone.is-last::before {
+  content: '';
+  position: absolute;
+  width: 44%;
+  height: 44%;
+  border-radius: 50%;
+  border: max(2px, calc(var(--s) * 0.075)) solid #f3efe6;
+  box-sizing: border-box;
+  z-index: 2;
+}
+.go-w.is-last::before { border-color: #1b1a17; }
+.go-stone.is-last:has(span)::before { display: none; }
+
+/* 數子階段：死子半透明加 ✕ */
+.go-stone.is-dead { opacity: 0.45; animation: none; }
+.go-stone.is-dead::after {
+  content: '';
+  position: absolute;
+  inset: 22%;
+  --x: rgba(214, 40, 28, 0.98);
+  background:
+    linear-gradient(45deg, transparent 41%, var(--x) 41% 59%, transparent 59%),
+    linear-gradient(-45deg, transparent 41%, var(--x) 41% 59%, transparent 59%);
+  z-index: 2;
+}
+
+/* 剛被提掉的子：縮小淡出 */
+.go-captured {
+  z-index: 2;
+  animation: go-capture 0.55s ease-in forwards;
+}
+
+/* 地域：黑空黑方塊、白空白方塊（公氣不標） */
+.go-terr {
+  width: calc(var(--s) * 0.34);
+  height: calc(var(--s) * 0.34);
+  margin: calc(var(--s) * -0.17) 0 0 calc(var(--s) * -0.17);
+  border-radius: 2px;
+  z-index: 4;
+  animation: go-pop 0.18s ease-out;
+}
+.go-terr-b { background: #17181b; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55); }
+.go-terr-w { background: #f7f4ec; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55); }
+
+/* 需封閉的點 ⚠ */
+.go-seal {
+  width: calc(var(--s) * 0.7);
+  height: calc(var(--s) * 0.7);
+  margin: calc(var(--s) * -0.35) 0 0 calc(var(--s) * -0.35);
+  display: grid;
+  place-items: center;
+  font-size: calc(var(--s) * 0.5);
+  line-height: 1;
+  color: #e48a00;
+  text-shadow: 0 0 3px rgba(255, 245, 220, 0.95);
+  z-index: 5;
+}
+
+/* 打劫：不能立刻提回的點 */
+.go-ko {
+  width: calc(var(--s) * 0.42);
+  height: calc(var(--s) * 0.42);
+  margin: calc(var(--s) * -0.21) 0 0 calc(var(--s) * -0.21);
+  border: 2.5px solid rgba(190, 40, 28, 0.9);
+  border-radius: 3px;
+  background: rgba(255, 240, 220, 0.35);
+  z-index: 4;
+}
+
+/* 數子階段：指著的那一串 */
+.go-chain {
+  width: calc(var(--s) + 6px);
+  height: calc(var(--s) + 6px);
+  margin: calc(var(--s) / -2 - 3px) 0 0 calc(var(--s) / -2 - 3px);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2.5px rgba(255, 196, 60, 0.95);
+  z-index: 6;
+}
+.go-layer.is-marking { cursor: crosshair; }
+
+/* 半透明預覽、確認前的預覽 */
+.go-ghost,
+.go-pending {
+  width: var(--s);
+  height: var(--s);
+  margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  border-radius: 50%;
+  z-index: 6;
+}
+.go-ghost { opacity: 0.45; }
+.go-pending {
+  opacity: 0.82;
+  outline: 3px solid rgba(255, 214, 90, 0.95);
+  outline-offset: 2px;
+  animation: go-pulse 1s ease-in-out infinite;
+}
+.go-pending-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(30, 18, 8, 0.88);
+  color: #ffe7a8;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
+}
+
+/* 鍵盤游標 */
+.go-cursor {
+  width: calc(var(--s) + 10px);
+  height: calc(var(--s) + 10px);
+  margin: calc(var(--s) / -2 - 5px) 0 0 calc(var(--s) / -2 - 5px);
+  --c: rgba(255, 196, 60, 0.95);
+  background:
+    linear-gradient(var(--c), var(--c)) top left / 9px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top left / 3px 9px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 9px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 3px 9px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 9px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 3px 9px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 9px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 3px 9px no-repeat;
+  z-index: 7;
+}
+.go-coord {
+  position: absolute;
+  right: 16px;
+  top: -30px;
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: rgba(30, 18, 8, 0.8);
+  color: #ffe7a8;
+  font-size: 13px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+/* 不能下：紅圈閃一下 */
+.go-nope {
+  width: calc(var(--s) + 8px);
+  height: calc(var(--s) + 8px);
+  margin: calc(var(--s) / -2 - 4px) 0 0 calc(var(--s) / -2 - 4px);
+  border-radius: 50%;
+  border: 3px solid rgba(235, 55, 40, 0.95);
+  z-index: 8;
+  animation: go-nope 0.5s ease-out forwards;
+}
+
+/* 座位卡上的棋子 */
+.go-token { width: 50px; height: 50px; border-radius: 50%; }
+
+/* 右邊的計分面板 */
+.go-side-tabs { display: flex; gap: 6px; padding: 10px 12px 0; }
+.go-side-tab {
+  flex: 1;
+  height: 40px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #d8c49a;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(233, 196, 106, 0.18);
+  white-space: nowrap;
+}
+.go-side-tab.is-on { color: #07221a; background: var(--jade); border-color: transparent; }
+.go-score { padding: 12px 14px 12px; display: flex; flex-direction: column; gap: 9px; flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+.go-score-title { font-size: 16px; font-weight: 900; color: #ffe7a8; letter-spacing: 0.06em; display: flex; justify-content: space-between; align-items: baseline; }
+.go-score-title small { font-size: 12.5px; font-weight: 800; color: #cdbb95; letter-spacing: 0; }
+.go-score-lines { display: grid; gap: 3px; font-size: 13.5px; font-weight: 700; color: #e9dcbd; font-variant-numeric: tabular-nums; }
+.go-score-lines .is-result { margin-top: 3px; font-size: 15.5px; font-weight: 900; color: #ffe08a; }
+.go-score-sub { font-size: 12.5px; font-weight: 700; color: #cdbb95; line-height: 1.45; }
+.go-agree { display: grid; gap: 4px; }
+.go-agree-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; font-weight: 800; color: #e9dcbd; }
+.go-agree-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.go-agree-row i { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.go-agree-row .is-yes { color: #8fe0a0; margin-left: auto; white-space: nowrap; }
+.go-agree-row .is-no { color: #cdbb95; margin-left: auto; white-space: nowrap; }
+.go-timer { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.25); font-size: 13px; font-weight: 800; color: #d8c49a; }
+.go-timer b { font-size: 18px; color: #ffe7a8; font-variant-numeric: tabular-nums; }
+.go-timer.is-low b { color: #ff9a7a; }
+/* 按鈕固定在計分欄下面，資訊再多也不會把按鈕擠出去 */
+.go-score-buttons { flex: none; display: grid; gap: 7px; padding: 10px 14px 14px; border-top: 1px solid rgba(233, 196, 106, 0.14); }
+.go-score-buttons .mj-btn { height: 40px; font-size: 15px; white-space: nowrap; }
+.go-score-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.go-score-pair .mj-btn { height: 36px; font-size: 14px; padding: 0 6px; min-width: 0; }
+.go-restore {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; border-radius: 9px;
+    font-size: 13px; font-weight: 800; color: #e9d7a8; background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(233, 196, 106, 0.28);
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.go-restore:hover:not(:disabled) { color: #ffe7a8; border-color: rgba(233, 196, 106, 0.6); background: rgba(0, 0, 0, 0.3); }
+.go-restore:disabled { opacity: 0.45; cursor: not-allowed; }
+.go-score-warn { font-size: 12.5px; font-weight: 800; color: #ffcf8a; line-height: 1.45; }
+
+/* 狀態區：虛手提示 */
+.go-pass-note { margin-top: 6px; font-size: 13px; font-weight: 800; color: #ffcf8a; }
+
+@keyframes go-drop {
+  from { scale: 1.3; opacity: 0; }
+}
+@keyframes go-capture {
+  0% { scale: 1; opacity: 1; }
+  100% { scale: 0.55; opacity: 0; }
+}
+@keyframes go-pop { from { transform: scale(0.3); opacity: 0; } }
+@keyframes go-pulse {
+  0%, 100% { outline-color: rgba(255, 214, 90, 0.95); }
+  50% { outline-color: rgba(255, 214, 90, 0.35); }
+}
+@keyframes go-nope {
+  from { transform: scale(0.7); opacity: 1; }
+  to { transform: scale(1.35); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .go-stone, .go-pending, .go-terr { animation: none !important; }
+  .go-captured { display: none; }
+  .go-nope { display: none; }
+}
+
+/* 確定前的按鈕（虛手、取消對局） */
+.bg-action-btn.go-armed { background: rgba(255, 205, 70, 0.26); border-color: #ffd34d; color: #fff3c4; }
+
+/* 狀態區：取消對局 */
+.go-cancel { margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.go-cancel .bg-action-btn { flex: none; width: 100%; height: 40px; font-size: 14.5px; }
+.go-cancel small { font-size: 12px; font-weight: 700; color: #cdbb95; }
+
+/* 座位卡：提子數 */
+.go-caps { font-size: 13.5px; font-weight: 800; color: #e9dcbd; padding: 2px 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.28); }
+
+/* 下載棋譜 */
+.go-sgf {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #d8c49a;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(233, 196, 106, 0.22);
+}
+.go-sgf:hover:not(:disabled) { color: #ffe7a8; border-color: rgba(233, 196, 106, 0.6); }
+.go-sgf:disabled { opacity: 0.4; cursor: not-allowed; }
+.go-agree-row i.go-b, .go-agree-row i.go-w { display: inline-block; }

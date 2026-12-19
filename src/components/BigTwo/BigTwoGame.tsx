@@ -22,6 +22,8 @@ import './bigtwo.css';
 
 interface BigTwoGameProps {
     state: BigTwoGameState;
+    connected?: boolean | null;
+    serverOffset?: number;
     gameId: string;
     roomId: string;
     hostId: string;
@@ -83,7 +85,7 @@ const isTyping = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e
 type CalloutStyle = { text: string; tone: CalloutTone; size: Callout['size'] };
 function calloutFor(e: BigTwoEvent): CalloutStyle | null {
     if (e.type === 'win') return { text: '勝利', tone: 'gold', size: 'big' };
-    if (e.type === 'auto') return { text: '托管', tone: 'gray', size: 'small' };
+    if (e.type === 'auto') return { text: '託管', tone: 'gray', size: 'small' };
     if (e.type !== 'play') return null;
     switch (e.handType) {
         case 'straight': return { text: '順子', tone: 'blue', size: 'small' };
@@ -97,7 +99,7 @@ function calloutFor(e: BigTwoEvent): CalloutStyle | null {
 const isBombPlay = (e: BigTwoEvent) => e.type === 'play' && (e.handType === 'four_of_a_kind' || e.handType === 'straight_flush' || e.handType === 'dragon');
 
 export const BigTwoGame: React.FC<BigTwoGameProps> = (props) => {
-    if (isLegacyBigTwo(props.state)) return <LegacyGame onBack={props.onBackToRoom} />;
+    if (isLegacyBigTwo(props.state)) return <LegacyGame onBack={props.spectating ? props.onLeave : props.onBackToRoom} />;
     return <BigTwoTable {...props} />;
 };
 
@@ -116,14 +118,13 @@ function LegacyGame({ onBack }: { onBack: () => void }) {
 
 const EMPTY = new Set<string>();
 
-function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false, presentIds, awayIds, onLeave, onRestart, onBackToRoom }: BigTwoGameProps) {
-    const { turn, actions } = useBigTwoController({ state, gameId, roomId, hostId, userId: spectating ? undefined : userId, presentIds, awayIds });
-    const { scale, portrait } = useStageScale();
+function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, presentIds, awayIds, onLeave, onRestart, onBackToRoom }: BigTwoGameProps) {
+    const { turn, actions } = useBigTwoController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, presentIds, awayIds });
+    const { stageStyle, portrait } = useStageScale();
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
     const closeExit = useCallback(() => setConfirmExit(false), []);
     const closeRules = useCallback(() => setShowRules(false), []);
-    const [dismissPortrait, setDismissPortrait] = useState(false);
     const [muted, setMutedState] = useState(isMuted);
     const [voice, setVoiceState] = useState(isVoiceOn);
     const [sortMode, setSortMode] = useState<SortMode>(() => (readPref('bt_sort', 'rank') === 'suit' ? 'suit' : 'rank'));
@@ -244,8 +245,9 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
         setMutedState(!muted);
     };
     const toggleVoice = () => {
-        setVoiceOn(!voice);
-        setVoiceState(!voice);
+        if (muted) { setMuted(false); setMutedState(false); }
+        setVoiceOn(muted || !voice);
+        setVoiceState(muted || !voice);
     };
 
     // 沒有牌壓得過：自動過（設定可以關）
@@ -260,6 +262,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
     const keyHandler = useRef<(e: KeyboardEvent) => void>(() => undefined);
     useEffect(() => {
         keyHandler.current = (e: KeyboardEvent) => {
+            if (e.defaultPrevented || (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' '))) return;
             if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
             const k = e.key.toLowerCase();
             if (k === 'enter') { e.preventDefault(); doPlay(); }
@@ -353,7 +356,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
         return () => clearTimeout(id);
     }, [endKey]);
 
-    const exit = () => (matchOver ? onBackToRoom() : setConfirmExit(true));
+    const exit = () => (matchOver ? (spectator ? onLeave() : onBackToRoom()) : setConfirmExit(true));
 
     // ---------- 文字 ----------
     const nameOf = (id: string | undefined) => state.players.find(p => p.id === id)?.name ?? '';
@@ -383,7 +386,8 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
 
     return (
         <div className="mj-root bt-root fixed inset-0 bg-[#050c14] overflow-hidden" onPointerDown={unlockAudio}>
-            <div className="mj-stage bt-felt" style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
+            <div data-portrait={portrait || undefined} className="mj-stage bt-felt" style={stageStyle}>
+                <div className="table-label absolute left-[26px] top-[68px]">大老二<small>{state.players.length} 人桌</small></div>
                 <div ref={layerRef} className="absolute inset-0">
                     {/* 桌子中央：花色徽記、第幾局、輪到誰 */}
                     <div className="bt-emblem">
@@ -392,7 +396,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                         <span style={{ bottom: 10, left: '50%', transform: 'translateX(-50%)' }}>♣</span>
                         <span style={{ left: 12, top: '50%', transform: 'translateY(-50%)' }}>♦</span>
                     </div>
-                    <div data-zone="center" className="absolute text-center pointer-events-none" style={{ left: 640, top: 318, transform: 'translate(-50%, -50%)' }}>
+                    <div data-zone="center" aria-live="polite" className="absolute text-center pointer-events-none" style={{ left: 640, top: 318, transform: 'translate(-50%, -50%)' }}>
                         <div className="text-[13px] font-bold tracking-[0.25em] text-[#a9c9e6]/80">第 {state.round} 局 · 共 {state.totalRounds} 局</div>
                         <div key={centerText} className="mt-1 text-[17px] font-black text-[#fff1c8] whitespace-nowrap mj-fade-in" style={{ textShadow: '0 2px 6px rgba(0,0,0,.6)' }}>{centerText}</div>
                     </div>
@@ -438,7 +442,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                             faceUp={!!me || ended}
                             interactive={!!me && playing && !me.auto}
                             dealing={dealing}
-                            maxWidth={HAND_MAX_W}
+                            maxWidth={portrait ? 660 : HAND_MAX_W}
                         />
                     </div>
                     {me && (
@@ -452,7 +456,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                         if (!delta || !seatPos[seat]) return null;
                         const [x, y] = FLOAT_AT[seatPos[seat]];
                         return (
-                            <div key={`${endKey}-${seat}`} className="mj-float z-40" style={{ left: x, top: y, color: delta > 0 ? '#7dff9b' : '#ff8b80' }}>
+                            <div key={`${endKey}-${seat}`} className="mj-float z-40" data-seat={seatPos[seat]} style={{ left: x, top: y, color: delta > 0 ? '#7dff9b' : '#ff8b80' }}>
                                 {formatScore(delta)}
                             </div>
                         );
@@ -468,33 +472,33 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                     <button className={`mj-icon-btn ${showTracker ? 'is-on' : ''}`} onClick={toggleTracker} title="記牌器"><ListChecks size={18} />記牌</button>
                 </div>
                 {showTracker && (
-                    <div data-zone="tracker" className="absolute z-30" style={{ left: 18, top: 58 }}>
+                    <div data-zone="tracker" className="absolute z-30" style={{ left: 18, top: 65 }}>
                         <CardTracker state={state} viewerId={me?.id ?? null} onClose={toggleTracker} />
                     </div>
                 )}
 
-                {/* 右上：音效、語音、自動過、托管 */}
+                {/* 右上：音效、語音、自動過、託管 */}
                 <div data-zone="controls-right" className="absolute right-[18px] top-[14px] flex gap-2 z-30">
-                    <button className={`mj-icon-btn ${muted ? '' : 'is-on'}`} onClick={toggleMute} title={muted ? '開啟音效' : '關閉音效'}>
+                    <button className={`mj-icon-btn ${muted ? '' : 'is-on'}`} onClick={toggleMute} aria-pressed={!muted} title={muted ? '開啟音效' : '關閉音效'}>
                         {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}音效
                     </button>
-                    <button className={`mj-icon-btn ${voice && !muted ? 'is-on' : ''}`} onClick={toggleVoice} title={voice ? '關閉語音報牌' : '開啟語音報牌'}>
-                        {voice ? <Mic size={18} /> : <MicOff size={18} />}語音
+                    <button className={`mj-icon-btn ${voice && !muted ? 'is-on' : ''}`} onClick={toggleVoice} aria-pressed={voice && !muted} title={voice && !muted ? '關閉語音報牌' : '開啟語音報牌'}>
+                        {voice && !muted ? <Mic size={18} /> : <MicOff size={18} />}語音
                     </button>
                     {me && (
                         <>
                             <button className={`mj-icon-btn ${autoPass ? 'is-on' : ''}`} onClick={toggleAutoPass} title="沒有牌壓得過時自動過">
                                 <FastForward size={18} />自動過
                             </button>
-                            <button className={`mj-icon-btn ${me.auto ? 'is-on' : ''}`} onClick={() => actions.setAuto(!me.auto)} title="由電腦代打">
-                                <Hand size={18} />托管
+                            <button className={`mj-icon-btn ${me.auto ? 'is-on' : ''}`} aria-pressed={me.auto} onClick={() => actions.setAuto(!me.auto)} title="由電腦代打">
+                                <Hand size={18} />託管
                             </button>
                         </>
                     )}
                 </div>
 
-                {/* 出牌區（手牌上方）：選牌說明、提示、過、出牌；托管中、觀戰中、查看結算 */}
-                <div data-zone="actions" className="absolute z-30" style={{ left: 640, bottom: 164, transform: 'translateX(-50%)' }}>
+                {/* 出牌區（手牌上方）：選牌說明、提示、過、出牌；託管中、觀戰中、查看結算 */}
+                <div data-zone="actions" aria-live="polite" className="absolute z-30" style={{ left: 640, bottom: 164, transform: 'translateX(-50%)' }}>
                     {me && playing && !me.auto && (
                         <ActionPanel
                             myTurn={canAct}
@@ -515,8 +519,8 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                     {me?.auto && playing && (
                         <div className="mj-panel mj-pop rounded-full pl-5 pr-2 py-2 flex items-center gap-3">
                             <Hand size={18} className="text-[#ffd54a]" />
-                            <span className="font-bold text-[15px] whitespace-nowrap">托管中：電腦幫你出牌</span>
-                            <button className="mj-btn mj-btn-chi h-9 px-4 text-[15px] whitespace-nowrap" onClick={() => actions.setAuto(false)}>取消托管</button>
+                            <span className="font-bold text-[15px] whitespace-nowrap">託管中：電腦幫你出牌</span>
+                            <button className="mj-btn mj-btn-chi h-9 px-4 text-[15px] whitespace-nowrap" onClick={() => actions.setAuto(false)}>取消託管</button>
                         </div>
                     )}
                     {spectator && playing && (
@@ -533,13 +537,13 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                 {ended && showResult && (
                     <BigTwoResult
                         state={state}
-                        userId={userId}
+                        userId={spectator ? '' : userId}
                         seated={!!me}
-                        isHost={hostId === userId}
+                        isHost={!spectator && hostId === userId}
                         turn={turn}
                         onNextGame={actions.nextGame}
                         onRestart={onRestart}
-                        onBackToRoom={onBackToRoom}
+                        onBackToRoom={spectator ? onLeave : onBackToRoom}
                         onLeave={() => setConfirmExit(true)}
                         onHide={() => setShowResult(false)}
                     />
@@ -552,7 +556,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                         text={spectator
                             ? '回到大廳，牌局會繼續進行。'
                             : othersHere
-                                ? '牌局會繼續進行，你的位子改由電腦托管。'
+                                ? '牌局會繼續進行，你的位子改由電腦託管。'
                                 : '你是最後一位真人玩家，離開後這一場就結束了。'}
                         stayLabel={spectator ? '繼續觀戰' : '繼續打'}
                         onStay={closeExit}
@@ -560,17 +564,6 @@ function BigTwoTable({ state, gameId, roomId, hostId, userId, spectating = false
                     />
                 )}
             </div>
-
-            {portrait && !dismissPortrait && (
-                <div className="absolute inset-0 z-[80] bg-black/80 grid place-items-center p-8 text-center mj-fade-in">
-                    <div>
-                        <div className="text-[40px] mb-3">📱↻</div>
-                        <div className="text-[18px] font-bold text-[#ffe7a8] mb-2">請把手機轉成橫向</div>
-                        <div className="text-[14px] text-[#d9ccad] mb-5">牌桌比較寬，橫著看牌比較清楚。</div>
-                        <button className="mj-btn mj-btn-pass h-10 px-5 text-[15px]" onClick={() => setDismissPortrait(true)}>直接玩</button>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

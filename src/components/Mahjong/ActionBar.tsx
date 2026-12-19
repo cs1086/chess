@@ -19,11 +19,11 @@ interface ActionBarProps {
     canPong: boolean;
     chiOptions: Tile[][];
     timer: SeatTimer | null;
-    onHu: () => void;
-    onKong: () => void;
-    onPong: () => void;
-    onChi: (optionIndex: number) => void;
-    onSkip: () => void;
+    onHu: () => Promise<unknown>;
+    onKong: () => Promise<unknown>;
+    onPong: () => Promise<unknown>;
+    onChi: (optionIndex: number) => Promise<unknown>;
+    onSkip: () => Promise<unknown>;
 }
 
 /** 倒數條（CSS 動畫）；每個回合重新掛載一次 */
@@ -47,10 +47,10 @@ export const ActionBar = React.memo(function ActionBar({ kind, tile, fromName, c
     const [busy, setBusy] = useState(false);
     const canChi = chiOptions.length > 0;
 
-    const run = (fn: () => void) => () => {
+    const run = (fn: () => Promise<unknown>) => () => {
         if (busy) return;
         setBusy(true);
-        fn();
+        fn().finally(() => setBusy(false));
     };
     const chi = () => {
         if (chiOptions.length === 1) run(() => onChi(0))();
@@ -60,7 +60,8 @@ export const ActionBar = React.memo(function ActionBar({ kind, tile, fromName, c
     // 快捷鍵：H 胡、G 槓、P 碰、C 吃、空白鍵過；選吃法時 1～3 選、Esc 回上一步
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (isTyping(e)) return;
+            if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || isTyping(e)) return;
+            if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
             const k = e.key.toLowerCase();
             if (choosingChi) {
                 if (/^[1-3]$/.test(k) && chiOptions[Number(k) - 1]) run(() => onChi(Number(k) - 1))();
@@ -127,17 +128,17 @@ export const ActionBar = React.memo(function ActionBar({ kind, tile, fromName, c
 });
 
 /** 自己摸牌後可以暗槓或加槓（也可以不槓，直接打牌） */
-export const SelfKongBar = React.memo(function SelfKongBar({ options, onKong }: { options: SelfKongOption[]; onKong: (tileId: string) => void }) {
+export const SelfKongBar = React.memo(function SelfKongBar({ options, onKong }: { options: SelfKongOption[]; onKong: (tileId: string) => Promise<unknown> }) {
     const [busy, setBusy] = useState(false);
     const kong = (id: string) => {
         if (busy) return;
         setBusy(true);
-        onKong(id);
+        onKong(id).finally(() => setBusy(false));
     };
     // 只有一種槓法時，G 直接槓
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (!isTyping(e) && e.key.toLowerCase() === 'g' && options.length === 1) kong(options[0].tile.id);
+            if (!isTyping(e) && !e.repeat && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'g' && options.length === 1) kong(options[0].tile.id);
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);

@@ -1,0 +1,370 @@
+/* 暗棋：棋盤、棋子（正反面）、翻棋與吃子動畫、暗子統計 */
+
+.dc-board {
+  position: relative;
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.55));
+}
+.dc-board-svg { position: absolute; inset: 0; }
+.dc-cell {
+  fill: rgba(255, 244, 220, 0.16);
+  stroke: rgba(92, 58, 26, 0.5);
+  stroke-width: 1.5;
+}
+.dc-grain {
+  fill: none;
+  stroke: rgba(140, 92, 40, 0.16);
+  stroke-width: 2;
+}
+.dc-coord {
+  fill: #e8cf9a;
+  opacity: 0.82;
+  font-size: 13px;
+  font-weight: 800;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.dc-layer {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.dc-layer.is-live .dc-piece.is-mine,
+.dc-layer.is-live .dc-piece.is-flippable { cursor: pointer; }
+.dc-layer.is-live .dc-piece.is-dragging { cursor: grabbing; }
+
+/* 棋子：外層負責位置（滑動），dc-lift 負責抬起、跳吃，dc-card 負責翻面 */
+.dc-piece {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  z-index: 2;
+  transition: transform 0.28s cubic-bezier(0.22, 0.85, 0.3, 1);
+  will-change: transform;
+}
+.dc-piece.is-selected { z-index: 6; }
+.dc-piece.is-dragging { transition: none; z-index: 30; }
+.dc-piece.is-last { z-index: 4; }
+.dc-piece.is-hop { transition-duration: 0.44s; transition-timing-function: cubic-bezier(0.45, 0.05, 0.4, 1); z-index: 8; }
+
+.dc-lift {
+  width: 64px;
+  height: 64px;
+  perspective: 460px;
+  transition: transform 0.16s ease;
+}
+.dc-card {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  transform-style: preserve-3d;
+  transition: transform 0.52s cubic-bezier(0.3, 0.75, 0.3, 1);
+}
+.dc-piece.is-hidden .dc-card { transform: rotateY(180deg); }
+
+.dc-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: grid;
+  place-items: center;
+}
+
+/* 正面：象牙色木頭，刻字 */
+.dc-front {
+  font-size: 36px;
+  background: radial-gradient(circle at 34% 27%, #fffaf0 0%, #f7e7c6 26%, #ebd09d 58%, #d3ab6c 86%, #b98b4d 100%);
+  box-shadow:
+    0 4px 0 #8a5f2f,
+    0 7px 10px rgba(0, 0, 0, 0.45),
+    inset 0 2px 1px rgba(255, 255, 255, 0.75),
+    inset 0 -3px 6px rgba(120, 78, 28, 0.38);
+  transition: box-shadow 0.16s ease;
+}
+.dc-front::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  opacity: 0.78;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.dc-front span {
+  position: relative;
+  font-family: 'Kaiti TC', 'BiauKai', 'DFKai-SB', 'STKaiti', 'KaiTi', 'Noto Serif TC', serif;
+  font-weight: 900;
+  line-height: 1;
+  transform: translateY(-1px);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6), 0 -1px 0 rgba(0, 0, 0, 0.18);
+}
+.dc-red { color: #c3241a; }
+.dc-black { color: #1f1a15; }
+
+/* 背面：深色胡桃木，金色刻紋，和翻開的象牙色正面一眼就分得出來 */
+.dc-back {
+  transform: rotateY(180deg);
+  background:
+    radial-gradient(circle at 34% 27%, rgba(255, 214, 150, 0.34) 0%, rgba(255, 214, 150, 0) 46%),
+    repeating-radial-gradient(circle at 62% 140%, rgba(30, 12, 2, 0) 0 7px, rgba(30, 12, 2, 0.18) 8px 9px),
+    radial-gradient(circle at 50% 50%, #9c6631 0%, #7f4f23 52%, #653b18 82%, #4d2b0f 100%);
+  box-shadow:
+    0 4px 0 #3c210b,
+    0 7px 10px rgba(0, 0, 0, 0.5),
+    inset 0 2px 1px rgba(255, 220, 160, 0.4),
+    inset 0 -3px 6px rgba(30, 12, 2, 0.5);
+  transition: box-shadow 0.16s ease, filter 0.16s ease;
+}
+.dc-back::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 2px solid rgba(233, 192, 118, 0.55);
+  box-shadow: 0 1px 0 rgba(20, 8, 0, 0.45), inset 0 1px 0 rgba(20, 8, 0, 0.35);
+}
+.dc-back::after {
+  content: '';
+  width: 17px;
+  height: 17px;
+  transform: rotate(45deg);
+  border-radius: 3px;
+  border: 2px solid rgba(233, 192, 118, 0.62);
+  background: radial-gradient(circle, rgba(240, 200, 120, 0.8) 0 18%, transparent 24%);
+  box-shadow: 0 1px 0 rgba(20, 8, 0, 0.45);
+}
+.dc-back-flat {
+  position: relative;
+  transform: none;
+}
+
+/* 可以翻的暗子：滑鼠移上去發光 */
+.dc-layer.is-live .dc-piece.is-flippable:hover .dc-lift { transform: translateY(-3px); }
+.dc-layer.is-live .dc-piece.is-flippable:hover .dc-back {
+  box-shadow:
+    0 5px 0 #3c210b,
+    0 9px 12px rgba(0, 0, 0, 0.45),
+    0 0 0 3px rgba(255, 214, 90, 0.9),
+    0 0 16px rgba(255, 200, 60, 0.65),
+    inset 0 2px 1px rgba(255, 220, 160, 0.4),
+    inset 0 -3px 6px rgba(30, 12, 2, 0.5);
+}
+
+.dc-piece.is-selected .dc-lift,
+.dc-piece.is-dragging .dc-lift { transform: translateY(-6px) scale(1.07); }
+.dc-piece.is-dragging .dc-lift { transform: translateY(-8px) scale(1.13); }
+.dc-piece.is-selected .dc-front,
+.dc-piece.is-dragging .dc-front {
+  box-shadow:
+    0 9px 0 #8a5f2f,
+    0 16px 20px rgba(0, 0, 0, 0.38),
+    0 0 0 3px rgba(255, 214, 90, 0.95),
+    0 0 18px rgba(255, 200, 60, 0.75),
+    inset 0 2px 1px rgba(255, 255, 255, 0.75),
+    inset 0 -3px 6px rgba(120, 78, 28, 0.38);
+}
+
+/* 翻棋：抬起來翻面再落下 */
+.dc-piece.is-flipping { z-index: 9; }
+.dc-piece.is-flipping .dc-lift { animation: dc-lift 0.56s ease-out; }
+/* 炮跳吃：跳過炮架 */
+.dc-piece.is-hop .dc-lift { animation: dc-hop 0.44s ease-in-out; }
+.dc-piece.is-shake-0 .dc-lift { animation: dc-shake-a 0.36s ease; }
+.dc-piece.is-shake-1 .dc-lift { animation: dc-shake-b 0.36s ease; }
+
+.dc-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+/* 上一步：四角的金色括號 */
+.dc-from,
+.dc-to {
+  width: 70px;
+  height: 70px;
+  margin: -35px 0 0 -35px;
+  --c: rgba(214, 140, 20, 0.95);
+  background:
+    linear-gradient(var(--c), var(--c)) top left / 16px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top left / 3px 16px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 16px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 3px 16px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 16px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 3px 16px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 16px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 3px 16px no-repeat;
+  z-index: 1;
+}
+.dc-from { --c: rgba(214, 140, 20, 0.55); }
+.dc-to { z-index: 5; }
+
+.dc-dot {
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 150, 74, 0.95) 0 42%, rgba(34, 150, 74, 0.3) 46% 100%);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.65);
+  z-index: 7;
+  animation: dc-pop 0.18s ease-out;
+}
+.dc-target {
+  width: 74px;
+  height: 74px;
+  margin: -37px 0 0 -37px;
+  border-radius: 50%;
+  border: 3px solid rgba(228, 64, 44, 0.95);
+  box-shadow: 0 0 14px rgba(228, 64, 44, 0.65), inset 0 0 10px rgba(228, 64, 44, 0.35);
+  z-index: 7;
+  animation: dc-pop 0.18s ease-out;
+}
+.dc-hover {
+  width: 74px;
+  height: 74px;
+  margin: -37px 0 0 -37px;
+  border-radius: 14px;
+  background: rgba(60, 200, 110, 0.2);
+  border: 3px solid rgba(60, 200, 110, 0.9);
+  z-index: 8;
+}
+.dc-cursor {
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  border-radius: 14px;
+  border: 3px dashed rgba(255, 224, 120, 0.95);
+  box-shadow: 0 0 12px rgba(255, 200, 60, 0.55);
+  z-index: 12;
+}
+.dc-burst {
+  width: 92px;
+  height: 92px;
+  margin: -46px 0 0 -46px;
+  border-radius: 50%;
+  border: 5px solid rgba(255, 196, 80, 0.95);
+  box-shadow: 0 0 24px rgba(255, 150, 40, 0.8);
+  z-index: 9;
+  opacity: 0;
+  animation: dc-burst 0.72s ease-out forwards;
+}
+/* 被吃掉的棋子：縮小、轉開、淡出 */
+.dc-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  z-index: 1;
+  pointer-events: none;
+}
+.dc-ghost-in {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  animation: dc-ghost 0.55s ease-in forwards;
+}
+
+/* 暗子統計（棋盤兩側） */
+.dc-tracker {
+  position: absolute;
+  top: 168px;
+  width: 104px;
+  padding: 10px 8px 8px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #142e2cdb, #071c1edb);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 16px #07141750;
+}
+.dc-tracker-title {
+  text-align: center;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #ffe7a8;
+}
+.dc-tracker-total {
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 1px 0 6px;
+}
+.dc-tracker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 6px;
+  border-radius: 10px;
+  transition: opacity 0.2s ease;
+}
+.dc-tracker-row.is-out { opacity: 0.28; }
+.dc-tracker-row.is-changed { animation: dc-row 0.9s ease-out; }
+.dc-tracker-count {
+  font-size: 18px;
+  font-weight: 900;
+  color: #f3e2bb;
+  font-variant-numeric: tabular-nums;
+}
+.dc-tracker-count small {
+  font-size: 13px;
+  font-weight: 700;
+  color: #b9a47c;
+  margin-right: 1px;
+}
+
+/* 側欄、統計、結算裡的小棋子 */
+.dc-mini { position: relative; }
+.dc-mini .dc-front,
+.dc-mini .dc-back {
+  position: relative;
+  box-shadow: 0 2px 0 #8a5f2f, 0 3px 4px rgba(0, 0, 0, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.7);
+}
+.dc-mini .dc-back { box-shadow: 0 2px 0 #3c210b, 0 3px 4px rgba(0, 0, 0, 0.45), inset 0 1px 1px rgba(255, 220, 160, 0.4); }
+.dc-mini .dc-front::before { inset: 2px; border-width: 1px; }
+.dc-mini .dc-back::before { inset: 4px; border-width: 1.5px; }
+.dc-mini .dc-back::after { width: 9px; height: 9px; border-width: 1.5px; }
+
+@keyframes dc-pop { from { transform: scale(0.3); opacity: 0; } }
+@keyframes dc-lift {
+  0% { transform: translateY(0) scale(1); }
+  40% { transform: translateY(-12px) scale(1.16); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes dc-hop {
+  0% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-34px) scale(1.14); }
+  100% { transform: translateY(0) scale(1); }
+}
+@keyframes dc-burst {
+  0%, 22% { transform: scale(0.35); opacity: 0; }
+  23% { transform: scale(0.35); opacity: 1; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+@keyframes dc-ghost {
+  0%, 18% { transform: none; opacity: 1; filter: none; }
+  100% { transform: translateY(8px) scale(0.5) rotate(-28deg); opacity: 0; filter: blur(1px) brightness(0.8); }
+}
+@keyframes dc-row {
+  0% { background: rgba(255, 214, 90, 0.42); }
+  100% { background: transparent; }
+}
+@keyframes dc-shake-a {
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+@keyframes dc-shake-b {
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-piece, .dc-lift, .dc-card, .dc-face { transition: none !important; animation: none !important; }
+  .dc-burst, .dc-ghost { display: none; }
+}

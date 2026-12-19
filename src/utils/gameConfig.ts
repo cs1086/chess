@@ -8,7 +8,8 @@ export interface GameConfig {
 
 export const GAME_CONFIGS: Record<GameType, GameConfig> = {
     chinese_dark_chess: { name: '中國暗棋 (2人)', minPlayers: 2, maxPlayers: 2 },
-    chinese_checkers_2: { name: '中國軍棋 (2人)', minPlayers: 2, maxPlayers: 2 },
+    // 代號沿用 chinese_checkers_2（資料庫裡的房間用這個代號），實際是象棋（楚河漢界）
+    chinese_checkers_2: { name: '象棋 (2人)', minPlayers: 2, maxPlayers: 2 },
     gomoku: { name: '五子棋 (2人)', minPlayers: 2, maxPlayers: 2 },
     go: { name: '圍棋 (2人)', minPlayers: 2, maxPlayers: 2 },
     army_chess: { name: '陸軍棋 (2人)', minPlayers: 2, maxPlayers: 2 },

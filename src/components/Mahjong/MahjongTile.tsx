@@ -57,6 +57,14 @@ export const MahjongTile = React.memo(function MahjongTile({
             style={vars}
             title={hidden ? undefined : tileName(tile)}
             role={interactive ? 'button' : undefined}
+            aria-pressed={interactive ? !!selected : undefined}
+            tabIndex={interactive ? 0 : undefined}
+            onKeyDown={interactive ? e => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.repeat) e.currentTarget.click();
+            } : undefined}
             aria-label={interactive && !hidden ? tileName(tile) : undefined}
             onClick={onClick}
             onDoubleClick={onDoubleClick}

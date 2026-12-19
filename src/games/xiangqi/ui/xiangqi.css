@@ -1,0 +1,202 @@
+/* 象棋：棋盤與棋子 */
+
+.xq-board {
+  position: relative;
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.55));
+}
+.xq-board-svg { position: absolute; inset: 0; }
+.xq-layer {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.xq-layer.is-live .xq-piece.is-mine { cursor: grab; }
+.xq-layer.is-live .xq-piece.is-dragging { cursor: grabbing; }
+
+.xq-piece {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  z-index: 2;
+  transition: transform 0.3s cubic-bezier(0.22, 0.85, 0.3, 1);
+  will-change: transform;
+  /* 新出現的棋子（開局、悔棋把被吃的棋子放回來）：用 scale 屬性，不影響定位用的 transform */
+  animation: xq-in 0.32s ease-out backwards;
+}
+.xq-piece.is-selected { z-index: 6; }
+.xq-piece.is-dragging { transition: none; z-index: 30; }
+.xq-piece.is-last { z-index: 4; }
+
+.xq-disc {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  font-size: 31px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 34% 27%, #fffaf0 0%, #f7e7c6 26%, #ebd09d 58%, #d3ab6c 86%, #b98b4d 100%);
+  box-shadow:
+    0 4px 0 #8a5f2f,
+    0 7px 10px rgba(0, 0, 0, 0.45),
+    inset 0 2px 1px rgba(255, 255, 255, 0.75),
+    inset 0 -3px 6px rgba(120, 78, 28, 0.38);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.xq-disc::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  opacity: 0.78;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.xq-disc span {
+  position: relative;
+  font-family: 'Kaiti TC', 'BiauKai', 'DFKai-SB', 'STKaiti', 'KaiTi', 'Noto Serif TC', serif;
+  font-weight: 900;
+  line-height: 1;
+  transform: translateY(-1px);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6), 0 -1px 0 rgba(0, 0, 0, 0.18);
+}
+.xq-red { color: #c3241a; }
+.xq-black { color: #1f1a15; }
+
+.xq-piece.is-selected .xq-disc,
+.xq-piece.is-dragging .xq-disc {
+  transform: translateY(-6px) scale(1.07);
+  box-shadow:
+    0 9px 0 #8a5f2f,
+    0 16px 20px rgba(0, 0, 0, 0.38),
+    0 0 0 3px rgba(255, 214, 90, 0.95),
+    0 0 18px rgba(255, 200, 60, 0.75),
+    inset 0 2px 1px rgba(255, 255, 255, 0.75),
+    inset 0 -3px 6px rgba(120, 78, 28, 0.38);
+}
+.xq-piece.is-dragging .xq-disc { transform: translateY(-8px) scale(1.13); }
+.xq-piece.is-checked .xq-disc { animation: xq-check 0.85s ease-in-out infinite; }
+.xq-piece.is-shake-0 .xq-disc { animation: xq-shake-a 0.36s ease; }
+.xq-piece.is-shake-1 .xq-disc { animation: xq-shake-b 0.36s ease; }
+
+.xq-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+/* 上一步的起點、終點：四角的金色括號 */
+.xq-from,
+.xq-to {
+  width: 62px;
+  height: 62px;
+  margin: -31px 0 0 -31px;
+  --c: rgba(214, 140, 20, 0.95);
+  background:
+    linear-gradient(var(--c), var(--c)) top left / 15px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top left / 3px 15px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 15px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 3px 15px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 15px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 3px 15px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 15px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 3px 15px no-repeat;
+  z-index: 1;
+}
+.xq-from { --c: rgba(214, 140, 20, 0.6); }
+.xq-to { z-index: 5; }
+
+.xq-dot {
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 150, 74, 0.95) 0 42%, rgba(34, 150, 74, 0.3) 46% 100%);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.65);
+  z-index: 7;
+  animation: xq-pop 0.18s ease-out;
+}
+.xq-target {
+  width: 66px;
+  height: 66px;
+  margin: -33px 0 0 -33px;
+  border-radius: 50%;
+  border: 3px solid rgba(228, 64, 44, 0.95);
+  box-shadow: 0 0 14px rgba(228, 64, 44, 0.65), inset 0 0 10px rgba(228, 64, 44, 0.35);
+  z-index: 7;
+  animation: xq-pop 0.18s ease-out;
+}
+/* 循環規則不准走（長將、長捉必須變著） */
+.xq-banned {
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #d6463a, #8e1a14);
+  box-shadow: 0 0 0 2px rgba(255, 240, 220, 0.85), 0 2px 6px rgba(0, 0, 0, 0.45);
+  z-index: 7;
+  animation: xq-pop 0.18s ease-out;
+}
+.xq-banned::after {
+  content: '禁';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff7e8;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+}
+.xq-hover {
+  width: 70px;
+  height: 70px;
+  margin: -35px 0 0 -35px;
+  border-radius: 50%;
+  background: rgba(60, 200, 110, 0.22);
+  border: 3px solid rgba(60, 200, 110, 0.9);
+  z-index: 8;
+}
+.xq-burst {
+  width: 84px;
+  height: 84px;
+  margin: -42px 0 0 -42px;
+  border-radius: 50%;
+  border: 5px solid rgba(255, 196, 80, 0.95);
+  box-shadow: 0 0 24px rgba(255, 150, 40, 0.8);
+  z-index: 9;
+  animation: xq-burst 0.55s ease-out forwards;
+}
+
+/* 側欄、結算裡的小棋子 */
+.xq-mini .xq-disc {
+  box-shadow: 0 2px 0 #8a5f2f, 0 3px 4px rgba(0, 0, 0, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.7);
+}
+.xq-mini .xq-disc::before { inset: 2px; border-width: 1px; }
+
+@keyframes xq-in { from { scale: 0.6; opacity: 0; } }
+@keyframes xq-pop { from { transform: scale(0.3); opacity: 0; } }
+@keyframes xq-burst {
+  from { transform: scale(0.35); opacity: 1; }
+  to { transform: scale(1.55); opacity: 0; }
+}
+@keyframes xq-check {
+  0%, 100% { box-shadow: 0 4px 0 #8a5f2f, 0 7px 10px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(235, 50, 35, 0.95), 0 0 12px rgba(235, 50, 35, 0.6), inset 0 2px 1px rgba(255, 255, 255, 0.75); }
+  50% { box-shadow: 0 4px 0 #8a5f2f, 0 7px 10px rgba(0, 0, 0, 0.45), 0 0 0 5px rgba(235, 50, 35, 0.75), 0 0 30px rgba(235, 50, 35, 0.95), inset 0 2px 1px rgba(255, 255, 255, 0.75); }
+}
+@keyframes xq-shake-a {
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+@keyframes xq-shake-b {
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xq-piece, .xq-disc { transition: none !important; animation: none !important; }
+  .xq-burst { display: none; }
+}

@@ -19,7 +19,7 @@ export const Toast: React.FC<ToastProps> = ({ text, onDone, durationMs = 4500 })
                 role="status"
                 aria-live="polite"
                 onClick={onDone}
-                className="pointer-events-auto flex items-center gap-2 max-w-md px-5 py-3 rounded-2xl bg-[#3b2414]/95 text-[#fff8f0] shadow-2xl border border-[#8b5a2b]/60 text-sm font-bold app-toast-in cursor-pointer"
+                className="pointer-events-auto flex items-center gap-2 max-w-md px-5 py-3 rounded-2xl bg-[#12312e]/95 text-[#fff8f0] shadow-2xl border border-[#d5b575]/60 text-sm font-bold app-toast-in cursor-pointer"
             >
                 <Info size={18} className="shrink-0 text-amber-300" />
                 <span>{text}</span>

@@ -23,6 +23,8 @@ import './mahjong.css';
 
 interface MahjongGameProps {
     state: MahjongGameState;
+    connected?: boolean | null;
+    serverOffset?: number;
     gameId: string;
     roomId: string;
     hostId: string;
@@ -83,17 +85,16 @@ const EVENT_STYLE: Partial<Record<MahjongEvent['type'], { text: string; tone: Ca
     sevenRobOne: { text: '七搶一', tone: 'gold', size: 'big', sound: 'win', voice: '七搶一' },
     flower: { text: '補花', tone: 'pink', size: 'small', sound: 'flower' },
     exhaustiveDraw: { text: '流局', tone: 'gray', size: 'big', sound: 'drawGame', voice: '流局' },
-    auto: { text: '托管', tone: 'gray', size: 'small', sound: 'select' },
+    auto: { text: '託管', tone: 'gray', size: 'small', sound: 'select' },
 };
 
-export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, userId, spectating = false, presentIds, onLeave, onRestart, onBackToRoom }) => {
-    const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, userId: spectating ? undefined : userId, presentIds });
-    const { scale, portrait } = useStageScale();
+export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, presentIds, onLeave, onRestart, onBackToRoom }) => {
+    const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, presentIds });
+    const { stageStyle, portrait } = useStageScale();
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
     const closeExit = useCallback(() => setConfirmExit(false), []);
     const closeRules = useCallback(() => setShowRules(false), []);
-    const [dismissPortrait, setDismissPortrait] = useState(false);
     const [muted, setMutedState] = useState(isMuted);
     const [voice, setVoiceState] = useState(isVoiceOn);
     // 進場時的事件序號：在那之前的喊牌不重播（換一將時整個元件會重新掛載）
@@ -202,30 +203,32 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
         setMutedState(!muted);
     };
     const toggleVoice = () => {
-        setVoiceOn(!voice);
-        setVoiceState(!voice);
+        if (muted) { setMuted(false); setMutedState(false); }
+        setVoiceOn(muted || !voice);
+        setVoiceState(muted || !voice);
     };
     const matchOver = ended && getNextRoundInfo(state).matchOver;
-    const exit = () => (matchOver ? onBackToRoom() : setConfirmExit(true));
+    const exit = () => (matchOver ? (spectator ? onLeave() : onBackToRoom()) : setConfirmExit(true));
 
     const claimFrom = pa ? state.players.find(p => p.id === pa.fromPlayer)?.name ?? '' : '';
 
     return (
         <div className="mj-root fixed inset-0 bg-[#07110c] overflow-hidden" onPointerDown={unlockAudio}>
-            <div className="mj-stage mj-felt" style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
+            <div data-portrait={portrait || undefined} className="mj-stage mj-felt" style={stageStyle}>
+                <div className="table-label absolute left-[26px] top-[20px]">台灣麻將<small>{state.players.length} 人桌</small></div>
                 {/* 左上角：功能鍵 */}
-                <div data-zone="controls" className="absolute left-[18px] top-[16px] flex flex-col gap-2 z-30">
+                <div data-zone="controls" className="absolute left-[18px] top-[56px] flex flex-col gap-2 z-30">
                     <button className="mj-icon-btn" onClick={exit} title="離開牌局"><DoorOpen size={18} />離開</button>
                     <button className="mj-icon-btn" onClick={() => setShowRules(true)} title="規則與台數表"><BookOpen size={18} />規則</button>
-                    <button className={`mj-icon-btn ${muted ? '' : 'is-on'}`} onClick={toggleMute} title={muted ? '開啟音效' : '關閉音效'}>
+                    <button className={`mj-icon-btn ${muted ? '' : 'is-on'}`} onClick={toggleMute} aria-pressed={!muted} title={muted ? '開啟音效' : '關閉音效'}>
                         {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}音效
                     </button>
-                    <button className={`mj-icon-btn ${voice && !muted ? 'is-on' : ''}`} onClick={toggleVoice} title={voice ? '關閉語音報牌' : '開啟語音報牌'}>
-                        {voice ? <Mic size={18} /> : <MicOff size={18} />}語音
+                    <button className={`mj-icon-btn ${voice && !muted ? 'is-on' : ''}`} onClick={toggleVoice} aria-pressed={voice && !muted} title={voice && !muted ? '關閉語音報牌' : '開啟語音報牌'}>
+                        {voice && !muted ? <Mic size={18} /> : <MicOff size={18} />}語音
                     </button>
                     {me && (
-                        <button className={`mj-icon-btn ${me.auto ? 'is-on' : ''}`} onClick={() => actions.setAuto(!me.auto)} title="由電腦代打">
-                            <Hand size={18} />托管
+                        <button className={`mj-icon-btn ${me.auto ? 'is-on' : ''}`} aria-pressed={me.auto} onClick={() => actions.setAuto(!me.auto)} title="由電腦代打">
+                            <Hand size={18} />託管
                         </button>
                     )}
                 </div>
@@ -238,7 +241,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                 ))}
 
                 {/* 中央 */}
-                <div data-zone="center" className="absolute" style={{ left: 550, top: 240 }}>
+                <div data-zone="center" aria-live="polite" className="absolute" style={{ left: 550, top: 240 }}>
                     <CenterConsole state={state} seatPos={seatPos} activeSeat={activeSeat} myTimer={myTimer} handKey={handKey} />
                 </div>
 
@@ -249,7 +252,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                     const hasDrawn = playing && state.currentTurn === p.id && getPlayerTileState(p) === 'need_discard' && !!state.lastDrawnTileId;
                     const dir = pos === 'top' ? 'row' : 'column';
                     return (
-                        <div key={`zone-${p.id}`} className="absolute" style={ZONE_AT[pos]}>
+                        <div key={`zone-${p.id}`} data-zone={`rack-${pos}`} className="absolute" style={ZONE_AT[pos]}>
                             <FitBox zone={`hand-${pos}`} maxW={pos === 'top' ? TOP_MAX_W : undefined} maxH={pos === 'top' ? undefined : SIDE_MAX_H} origin="top center">
                                 <div className="flex items-center gap-3" style={{ flexDirection: dir }}>
                                     {pos === 'left' ? (
@@ -285,6 +288,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                 <div data-zone="hand-bottom" className="absolute z-20" style={{ left: 232, bottom: 16 }}>
                     {me ? (
                         <MyHand
+                            portrait={portrait}
                             player={me}
                             drawnId={drawnId}
                             canDiscard={canDiscard}
@@ -306,8 +310,8 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                     )}
                 </div>
 
-                {/* 動作區（我的手牌右上方）：吃碰槓胡、暗槓加槓、托管中、觀戰中、查看結算，同時只會有一個 */}
-                <div data-zone="actions" className="absolute z-30 flex justify-end" style={{ right: 18, bottom: 120 }}>
+                {/* 動作區（我的手牌右上方）：吃碰槓胡、暗槓加槓、託管中、觀戰中、查看結算，同時只會有一個 */}
+                <div data-zone="actions" aria-live="polite" className="absolute z-30 flex justify-end" style={{ right: 18, bottom: 120 }}>
                     {myClaim && pa && kind && !me?.auto && (
                         <ActionBar
                             key={turn?.key ?? pa.tile.id}
@@ -335,8 +339,8 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                     {me?.auto && playing && (
                         <div className="mj-panel mj-pop rounded-full pl-5 pr-2 py-2 flex items-center gap-3">
                             <Hand size={18} className="text-[#ffd54a]" />
-                            <span className="font-bold text-[15px] whitespace-nowrap">托管中：電腦幫你打牌</span>
-                            <button className="mj-btn mj-btn-chi h-9 px-4 text-[15px] whitespace-nowrap" onClick={() => actions.setAuto(false)}>取消托管</button>
+                            <span className="font-bold text-[15px] whitespace-nowrap">託管中：電腦幫你打牌</span>
+                            <button className="mj-btn mj-btn-chi h-9 px-4 text-[15px] whitespace-nowrap" onClick={() => actions.setAuto(false)}>取消託管</button>
                         </div>
                     )}
                     {spectator && playing && (
@@ -354,7 +358,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                     if (!delta || !seatPos[seat]) return null;
                     const [x, y] = FLOAT_AT[seatPos[seat]];
                     return (
-                        <div key={`${endKey}-${seat}`} className="mj-float z-40" style={{ left: x, top: y, color: delta > 0 ? '#7dff9b' : '#ff8b80' }}>
+                        <div key={`${endKey}-${seat}`} className="mj-float z-40" data-seat={seatPos[seat]} style={{ left: x, top: y, color: delta > 0 ? '#7dff9b' : '#ff8b80' }}>
                             {formatScore(delta)}
                         </div>
                     );
@@ -370,12 +374,12 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                 {ended && showResult && (
                     <MahjongResult
                         state={state}
-                        userId={userId}
-                        isHost={hostId === userId}
+                        userId={spectator ? '' : userId}
+                        isHost={!spectator && hostId === userId}
                         turn={turn}
                         onNextRound={actions.nextRound}
                         onRestart={onRestart}
-                        onBackToRoom={onBackToRoom}
+                        onBackToRoom={spectator ? onLeave : onBackToRoom}
                         onLeave={() => setConfirmExit(true)}
                         onHide={() => setShowResult(false)}
                     />
@@ -388,7 +392,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                         text={spectator
                             ? '回到大廳，牌局會繼續進行。'
                             : othersHere
-                                ? '牌局會繼續進行，你的位子改由電腦托管。'
+                                ? '牌局會繼續進行，你的位子改由電腦託管。'
                                 : '你是最後一位真人玩家，離開後這一將就結束了。'}
                         stayLabel={spectator ? '繼續觀戰' : '繼續打'}
                         onStay={closeExit}
@@ -396,17 +400,6 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                     />
                 )}
             </div>
-
-            {portrait && !dismissPortrait && (
-                <div className="absolute inset-0 z-[80] bg-black/80 grid place-items-center p-8 text-center mj-fade-in">
-                    <div>
-                        <div className="text-[40px] mb-3">📱↻</div>
-                        <div className="text-[18px] font-bold text-[#ffe7a8] mb-2">請把手機轉成橫向</div>
-                        <div className="text-[14px] text-[#d9ccad] mb-5">麻將桌比較寬，橫著看牌比較清楚。</div>
-                        <button className="mj-btn mj-btn-pass h-10 px-5 text-[15px]" onClick={() => setDismissPortrait(true)}>直接玩</button>
-                    </div>
-                </div>
-            )}
         </div>
     );
 };

@@ -39,21 +39,21 @@ const TABS = ['基本規則', '台數表', '操作說明'] as const;
 
 export const MahjongRules: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const [tab, setTab] = useState<(typeof TABS)[number]>('基本規則');
-    useModalKeys(onClose);
+    const dialogRef = useModalKeys(onClose);
     return (
         <div className="absolute inset-0 z-[70] bg-black/60 grid place-items-center mj-fade-in" onClick={onClose}>
-            <div className="mj-panel mj-pop rounded-2xl w-[820px] h-[600px] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="台灣麻將規則" className="mj-panel mj-pop rounded-2xl w-[820px] h-[600px] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center gap-2 px-5 pt-4 pb-3 border-b border-[#e9c46a]/20">
                     <div className="text-[22px] font-black text-[#ffe7a8] mr-4">台灣十六張麻將</div>
                     {TABS.map(t => (
-                        <button key={t} className={`px-4 h-9 rounded-full text-[15px] font-bold transition ${tab === t ? 'bg-[#e9c46a] text-[#2a1d08]' : 'text-[#e9dcc0] hover:bg-white/10'}`} onClick={() => setTab(t)}>
+                        <button key={t} aria-pressed={tab === t} className={`px-4 h-9 rounded-full text-[15px] font-bold transition ${tab === t ? 'bg-[#e9c46a] text-[#2a1d08]' : 'text-[#e9dcc0] hover:bg-white/10'}`} onClick={() => setTab(t)}>
                             {t}
                         </button>
                     ))}
                     <span className="flex-1" />
                     <button className="mj-icon-btn justify-center" style={{ width: 36, height: 36, padding: 0 }} onClick={onClose} title="關閉"><X size={18} /></button>
                 </div>
-                <div className="flex-1 overflow-y-auto mj-scroll px-6 py-4 text-[15px] leading-[1.75] text-[#efe3c6]">
+                <div key={tab} tabIndex={0} className="flex-1 overflow-y-auto mj-scroll px-6 py-4 text-[15px] leading-[1.75] text-[#efe3c6]">
                     {tab === '基本規則' && (
                         <div className="space-y-3">
                             <p><b className="text-[#ffd54a]">牌：</b>萬、筒、條各 1～9 四張，東南西北中發白各四張，加上春夏秋冬、梅蘭菊竹八張花，共 144 張。花牌的號碼 1～4 對應東南西北。</p>

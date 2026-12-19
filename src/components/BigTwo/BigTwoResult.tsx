@@ -1,3 +1,4 @@
+import { useModalKeys } from '../Mahjong/useModalKeys';
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Crown, DoorOpen, Eye, RotateCcw } from 'lucide-react';
 import type { BigTwoGameState } from '../../types';
@@ -35,6 +36,7 @@ const TIER_NOTE: Record<number, string> = { 2: '剩 8～9 張', 3: '剩 10 張�
 const TWOS_NOTE = ['', '有一張 2', '有兩張 2', '有三張 2', '四張 2 都在手上'];
 
 export const BigTwoResult: React.FC<ResultProps> = ({ state, userId, seated, isHost, turn, onNextGame, onRestart, onBackToRoom, onLeave, onHide }) => {
+    const dialogRef = useModalKeys(onHide);
     const [busy, setBusy] = useState(false);
     const secondsLeft = useSecondsLeft(turn);
     const matchOver = isMatchOver(state);
@@ -62,7 +64,7 @@ export const BigTwoResult: React.FC<ResultProps> = ({ state, userId, seated, isH
 
     return (
         <div className="absolute inset-0 z-50 bg-black/55 grid place-items-center mj-fade-in">
-            <div className="mj-panel mj-slide-up rounded-[22px] w-[980px] max-h-[680px] flex flex-col overflow-hidden" style={{ background: 'linear-gradient(170deg, rgba(20,30,46,.97), rgba(10,14,20,.98))', borderColor: 'rgba(233,196,106,.55)' }}>
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="大老二結算" className="mj-panel mj-slide-up rounded-[22px] w-[980px] max-h-[680px] flex flex-col overflow-hidden">
                 {/* 標題 */}
                 <div className="px-7 pt-5 pb-3 flex items-end gap-4 border-b border-[#e9c46a]/20">
                     <div className="text-[44px] leading-none font-black" style={{ color: iWon ? '#ffd54a' : '#f3e9d2', fontFamily: "'Kaiti TC','BiauKai','DFKai-SB','STKaiti','KaiTi',serif", textShadow: '0 3px 0 rgba(60,30,0,.8), 0 0 18px rgba(255,190,60,.4)' }}>
@@ -136,7 +138,7 @@ export const BigTwoResult: React.FC<ResultProps> = ({ state, userId, seated, isH
                     {matchOver ? (
                         <>
                             <span className="flex-1" />
-                            <button className="mj-btn mj-btn-pass h-11 px-5 text-[16px] gap-2" onClick={onBackToRoom}><DoorOpen size={18} />回到房間</button>
+                            <button className="mj-btn mj-btn-pass h-11 px-5 text-[16px] gap-2" onClick={onBackToRoom}><DoorOpen size={18} />{userId ? '回到房間' : '離開觀戰'}</button>
                             {isHost && <button className="mj-btn mj-btn-hu h-11 px-6 text-[16px] gap-2" onClick={onRestart}><RotateCcw size={18} />再來一場</button>}
                         </>
                     ) : (

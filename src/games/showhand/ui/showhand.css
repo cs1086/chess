@@ -1,0 +1,300 @@
+.sh-felt {
+  --felt-light: #155343;
+  --felt-mid: #113e34;
+  --felt-dark: #072720;
+}
+
+/* 橢圓桌面：皮革邊、內圈金線 */
+.sh-table {
+  position: absolute;
+  left: 640px;
+  top: 300px;
+  width: 900px;
+  height: 420px;
+  margin: -210px 0 0 -450px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 42%, #17705a 0%, #0f5845 55%, #0a4234 100%);
+  box-shadow:
+    0 0 0 14px #0e2521,
+    0 0 0 16px #d6ad67,
+    0 0 0 18px #051512,
+    0 18px 40px rgba(0, 0, 0, 0.55),
+    inset 0 0 60px rgba(0, 0, 0, 0.45);
+}
+.sh-table::after {
+  content: '';
+  position: absolute;
+  inset: 26px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 214, 120, 0.16);
+}
+/* 座位 */
+.sh-seat.is-faded { filter: saturate(0.55) brightness(0.8); }
+.sh-seat.sh-winner {
+  border-color: rgba(255, 213, 74, 0.95);
+  box-shadow: 0 0 0 2px rgba(255, 213, 74, 0.5), 0 0 22px rgba(255, 213, 74, 0.45), 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.sh-dealer {
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 900;
+  color: #3a2300;
+  background: radial-gradient(circle at 35% 30%, #fff4c4, #f0c14b 60%, #b9831a);
+  box-shadow: 0 0 0 1.5px #5a3a06, 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+.sh-coin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff1b8, #f1c24c 55%, #b37b16);
+  box-shadow: inset 0 0 0 2px rgba(120, 70, 0, 0.35), 0 1px 1px rgba(0, 0, 0, 0.4);
+}
+.sh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f3e9d2;
+}
+.sh-chip.is-fold { background: rgba(120, 130, 140, 0.35); color: #d4dbe2; }
+.sh-chip.is-out { background: rgba(80, 80, 80, 0.5); color: #c9c9c9; }
+.sh-chip.is-allin { background: linear-gradient(90deg, #e0452b, #f0a419); color: #fff; }
+.sh-chip.is-choose { background: rgba(80, 160, 255, 0.3); color: #cfe6ff; }
+.sh-chip.is-bot { background: rgba(130, 110, 255, 0.3); color: #ded6ff; }
+.sh-chip.is-auto { background: rgba(233, 196, 106, 0.28); color: #ffe7a8; }
+.sh-chip.is-away { background: rgba(255, 120, 100, 0.28); color: #ffcabf; }
+
+/* 牌下面的牌型提示 */
+.sh-hand-text {
+  margin-top: 4px;
+  height: 20px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #cfe9d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+.sh-hand-text.is-final { color: #ffe7a8; }
+.sh-hand-text.is-win { color: #ffd54a; }
+
+/* 自己的底牌 */
+.bt-card.sh-hole { box-shadow: inset 0 1px 0 #fff, 0 0 0 2px rgba(120, 200, 255, 0.85), 0 0.05em 0.12em rgba(0, 0, 0, 0.38); }
+.sh-hole-tag {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: .1em;
+  padding: .03em .35em;
+  border-radius: .3em;
+  font-size: 0.16em;
+  font-weight: 900;
+  line-height: 1.15;
+  color: #fff;
+  background: rgba(30, 110, 190, 0.9);
+}
+.sh-pick {
+  display: block;
+  border-radius: 8px;
+  transition: transform 0.15s;
+}
+.sh-pick:hover { transform: translateY(-8px); }
+.sh-pick:focus-visible { outline: 3px solid #ffd54a; outline-offset: 3px; }
+
+/* 這一輪的下注：籌碼堆 + 金額 */
+.sh-bet {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.42);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+.sh-bet.is-allin { background: rgba(140, 30, 10, 0.6); box-shadow: 0 0 0 1.5px rgba(255, 150, 60, 0.8), 0 0 14px rgba(255, 120, 40, 0.5); }
+.sh-coins { position: relative; width: 22px; height: 26px; }
+.sh-coin-stack {
+  position: absolute;
+  left: 1px;
+  width: 20px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 35%, #ffe28a, #e1a72b 60%, #9c6a10);
+  box-shadow: 0 1px 0 #6d4708, inset 0 0 0 1.5px rgba(255, 255, 255, 0.25);
+}
+.sh-bet-amount { font-size: 14px; font-weight: 900; color: #ffe7a8; font-variant-numeric: tabular-nums; }
+.sh-bet-in { animation: sh-bet-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+
+/* 彩池的籌碼堆 */
+.sh-pile { position: relative; width: 46px; height: 40px; }
+.sh-pile-coin {
+  position: absolute;
+  width: 22px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.55), inset 0 0 0 1.5px rgba(255, 255, 255, 0.3);
+}
+.sh-pile-coin.c0 { background: radial-gradient(ellipse at 50% 35%, #ffe28a, #e1a72b 60%, #9c6a10); }
+.sh-pile-coin.c1 { background: radial-gradient(ellipse at 50% 35%, #ff9d8a, #d2402b 60%, #8a1a0c); }
+.sh-pile-coin.c2 { background: radial-gradient(ellipse at 50% 35%, #9fd3ff, #2f86e0 60%, #14427a); }
+
+/* 收彩池：籌碼飛向贏家 */
+.sh-collect {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff1b8, #f1c24c 55%, #b37b16);
+  box-shadow: 0 0 10px rgba(255, 213, 74, 0.7);
+  pointer-events: none;
+  animation: sh-collect 0.75s cubic-bezier(0.5, 0, 0.3, 1) both;
+}
+
+/* 下注列 */
+.sh-actions .sh-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-actions .sh-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sh-btn-danger { background: radial-gradient(circle at 35% 30%, #ff9a8a, #e0452b 55%, #9e2312); }
+.sh-btn-allin {
+  background: linear-gradient(#e97742, #b93f1c);
+  box-shadow: 0 4px 0 #6e1206, 0 6px 14px rgba(0, 0, 0, 0.45), 0 0 16px rgba(255, 106, 43, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.sh-btn-allin.is-armed { animation: mj-pulse-btn 0.8s ease-in-out infinite; box-shadow: 0 4px 0 #6e1206, 0 0 0 3px #ffd54a, 0 0 26px rgba(255, 140, 40, 0.8); }
+.sh-quick {
+  flex: 1;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(233, 196, 106, 0.35);
+  background: rgba(0, 0, 0, 0.3);
+  color: #f3e9d2;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+.sh-quick:hover { border-color: rgba(233, 196, 106, 0.8); }
+.sh-quick.is-on { background: rgba(233, 196, 106, 0.25); border-color: #e9c46a; color: #ffe7a8; }
+.sh-nudge {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid rgba(233, 196, 106, 0.45);
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffe7a8;
+}
+.sh-nudge:disabled { opacity: 0.35; }
+.sh-slider { accent-color: #f0a419; height: 22px; }
+.sh-pre {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border-radius: 17px;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+  color: #e9dcc0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1.5px solid rgba(233, 196, 106, 0.3);
+}
+.sh-pre.is-on { color: #ffe7a8; border-color: #e9c46a; background: rgba(233, 196, 106, 0.2); }
+.sh-pre-box {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(233, 196, 106, 0.6);
+  color: #2a1a05;
+}
+.sh-pre.is-on .sh-pre-box { background: #ffd54a; border-color: #ffd54a; }
+
+/* 梭哈的特效：全桌閃一下金光 */
+.sh-allin-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, rgba(255, 214, 90, 0.55), rgba(255, 120, 40, 0.18) 55%, transparent 80%);
+  animation: bt-flash 1.1s ease-out both;
+}
+
+/* ---------- 動畫 ---------- */
+.sh-deal-in { animation: sh-deal-in 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.05) both; }
+.sh-root .sh-flip-out { position: absolute; inset: 0; animation: sh-flip-out 0.15s ease-in both; }
+.sh-flip-in { animation: sh-flip-in 0.22s ease-out both; }
+
+@keyframes sh-deal-in {
+  from { opacity: 0; transform: translate(var(--from-x, 0px), var(--from-y, -120px)) rotate(-14deg) scale(0.55); }
+  20% { opacity: 1; }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sh-flip-out {
+  from { transform: none; opacity: 1; }
+  to { transform: rotateY(90deg); opacity: 0; }
+}
+@keyframes sh-flip-in {
+  from { transform: rotateY(90deg); opacity: 0; }
+  1% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes sh-bet-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sh-collect {
+  from { transform: translate(0, 0) scale(1); opacity: 1; }
+  85% { opacity: 1; }
+  to { transform: translate(var(--dx), var(--dy)) scale(0.6); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sh-deal-in, .sh-flip-out, .sh-flip-in, .sh-bet-in, .sh-collect, .sh-allin-flash, .sh-btn-allin.is-armed {
+    animation-duration: 0.01s !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+.sh-last-action {
+  position: absolute;
+  right: 24px;
+  bottom: 46px;
+  width: 204px;
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 15px;
+  text-align: center;
+  color: #baf4de;
+  background: #06251fdd;
+  border: 1px solid #c9e9d126;
+  border-radius: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sh-root .sh-result { max-height: 530px; overflow-y: auto; }
+.sh-root .sh-raise { background: linear-gradient(150deg, #143e38, #07231f); }
+.sh-root .sh-pick { box-shadow: 0 0 0 3px #f6d48c, 0 0 26px #fbd57450; border-radius: 9px; }

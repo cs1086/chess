@@ -37,6 +37,7 @@ function WaitList({ waits, label, note }: { waits: WaitInfo[]; label: string; no
 }
 
 interface MyHandProps {
+    portrait?: boolean;
     player: MahjongPlayer;
     /** 剛摸進來的牌（放在最右邊、隔開一點） */
     drawnId: string | null;
@@ -58,7 +59,7 @@ interface MyHandProps {
     passedHu?: boolean;
 }
 
-export const MyHand = React.memo(function MyHand({ player, drawnId, canDiscard, hints, waits, winningTileId, turnKey, focusKind, onFocusKind, onDiscard, dealing, passedHu }: MyHandProps) {
+export const MyHand = React.memo(function MyHand({ portrait, player, drawnId, canDiscard, hints, waits, winningTileId, turnKey, focusKind, onFocusKind, onDiscard, dealing, passedHu }: MyHandProps) {
     // 選牌和「正在打出去」都綁在回合上：換了回合就自動失效
     const [picked, setPicked] = useState<{ id: string; key: string } | null>(null);
     const [leaving, setLeaving] = useState<{ id: string; key: string } | null>(null);
@@ -99,6 +100,8 @@ export const MyHand = React.memo(function MyHand({ player, drawnId, canDiscard, 
     useEffect(() => {
         if (!canDiscard) return;
         const onKey = (e: KeyboardEvent) => {
+            if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+            if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
             if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
             const ids = order.tiles.map(t => t.id);
             if (ids.length === 0) return;
@@ -119,13 +122,18 @@ export const MyHand = React.memo(function MyHand({ player, drawnId, canDiscard, 
 
     const selectedTile = selectedId ? order.tiles.find(t => t.id === selectedId) : undefined;
     const selectedHints = selectedTile ? hints.get(kindIndex(selectedTile)) : undefined;
-    const width = order.tiles.length * STEP + (order.hasDrawn ? DRAWN_GAP : 0);
+    const width = portrait ? 624 : order.tiles.length * STEP + (order.hasDrawn ? DRAWN_GAP : 0);
 
     return (
-        <div className="flex items-end gap-6">
-            <div className="relative" style={{ width, height: TILE.h + TILE.d }}>
+        <div className="relative flex items-end gap-6">
+            <div className="relative" style={{ width, height: TILE.h + TILE.d + (portrait ? 104 : 0) }}>
                 {/* 提示：選了牌之後打出去會聽什麼；或是現在聽什麼（避開左家的牌） */}
                 <div data-zone="hint" className="absolute left-[40px] bottom-full mb-7 flex gap-3 items-end" style={{ width: 'max-content' }}>
+                    {canDiscard && !leavingId && (!selectedTile || hints.size === 0) && (
+                        <div role="status" className="mj-panel rounded-xl px-4 py-2 text-[15px] font-bold text-[#cdf0dd]">
+                            {selectedTile ? `再點一次，打出${tileName(selectedTile)}` : '輪到你了，請選一張牌'}
+                        </div>
+                    )}
                     {canDiscard && selectedTile && selectedHints && (
                         <WaitList waits={selectedHints} label={`打${tileName(selectedTile)}聽`} />
                     )}
@@ -135,11 +143,11 @@ export const MyHand = React.memo(function MyHand({ player, drawnId, canDiscard, 
                     {!canDiscard && waits.length > 0 && <WaitList waits={waits} label="聽牌中" note={passedHu ? '過水・摸牌前不能胡' : undefined} />}
                 </div>
                 {order.tiles.map((t, i) => {
-                    const x = i * STEP + (order.hasDrawn && i === order.tiles.length - 1 ? DRAWN_GAP : 0);
+                    const x = (portrait ? (i % 10) * 61 : i * STEP) + (order.hasDrawn && i === order.tiles.length - 1 ? DRAWN_GAP : 0);
                     const marker = canDiscard && hints.has(kindIndex(t)) ? '聽' : null;
                     const deal = dealing ? dealStyle(i) : null;
                     return (
-                        <div key={t.id} className="absolute left-0 bottom-0" style={{ transform: `translateX(${x}px)`, transition: 'transform .2s cubic-bezier(.2,.8,.2,1)' }}>
+                        <div key={t.id} className="absolute left-0 bottom-0" style={{ transform: `translate(${x}px, ${portrait && i < 10 ? -104 : 0}px)`, transition: 'transform .2s cubic-bezier(.2,.8,.2,1)' }}>
                             <div className={deal?.className} style={deal?.style}>
                                 <MahjongTile
                                     tile={t}
@@ -160,8 +168,8 @@ export const MyHand = React.memo(function MyHand({ player, drawnId, canDiscard, 
                     );
                 })}
             </div>
-            <div className="pb-[2px]">
-                <Melds melds={player.melds || []} pos="bottom" size="md" isOwner focusKind={focusKind} />
+            <div className={portrait ? "absolute right-0 bottom-[10px]" : "pb-[2px]"}>
+                <Melds melds={player.melds || []} pos="bottom" size={portrait ? "sm" : "md"} isOwner focusKind={focusKind} />
             </div>
         </div>
     );

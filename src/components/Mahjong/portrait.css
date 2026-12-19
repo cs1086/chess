@@ -1,0 +1,174 @@
+/* 手機直立時保持字面朝上。1280×720 的橫桌改用 720×1280，座位排上方，
+   操作列和雙排手牌留在拇指區。inset 僅取代元件橫向座標，保留動畫位移。 */
+.mj-stage[data-portrait] {
+  --control-size: calc(54px + var(--table-space) * .08);
+  --upper-space: calc(var(--table-space) * .22);
+  --center-space: calc(var(--table-space) * .45);
+  --lower-space: calc(var(--table-space) * .65);
+  width: 720px;
+  height: calc(1280px + var(--table-space));
+}
+.mj-stage[data-portrait] .table-label {
+  inset: calc(32px + var(--table-space) * .04) auto auto 32px;
+  font-size: 26px;
+}
+.mj-stage[data-portrait] .table-label small { font-size: 20px; }
+.mj-stage[data-portrait] [data-zone="controls-left"] {
+  inset: 22px 23px auto auto;
+}
+.mj-stage[data-portrait] :is([data-zone="controls-right"], [data-zone="controls"]) {
+  inset: calc(35px + var(--control-size)) 24px auto;
+  flex-direction: row;
+}
+.mj-stage[data-portrait] [data-zone^="controls"] > .mj-icon-btn {
+  flex: auto;
+  justify-content: center;
+  min-height: var(--control-size);
+  padding: 0 16px;
+  font-size: 21px;
+}
+.mj-stage[data-portrait] [data-zone^="controls"] > .mj-icon-btn svg { width: 24px; height: 24px; }
+.mj-stage[data-portrait] [data-zone="tracker"] { inset: calc(28px + var(--control-size)) 24px auto auto !important; z-index: 34; }
+.mj-stage[data-portrait] [data-zone="seat-left"] { inset: 164px auto auto 25px !important; }
+.mj-stage[data-portrait] [data-zone="seat-top"] { inset: 164px auto auto 256px !important; }
+.mj-stage[data-portrait] [data-zone="seat-right"] { inset: 164px 25px auto auto !important; }
+.mj-stage[data-portrait] :is([data-zone^="seat-"], [data-zone^="flowers-"], [data-zone^="fan-"], [data-zone^="cards-"], [data-zone^="bet-"]) {
+  translate: 0 var(--upper-space);
+}
+.mj-stage[data-portrait] :is([data-zone="center"], [data-zone^="rack-"], [data-zone^="river-"], [data-zone^="shown-"], .bt-emblem, .sv-board) {
+  translate: 0 var(--center-space);
+}
+.mj-stage[data-portrait] :is([data-zone="seat-bottom"], [data-zone="cards-bottom"], [data-zone="bet-bottom"], [data-zone="sort"], [data-zone="covered"]) {
+  translate: 0 var(--lower-space);
+}
+.mj-stage[data-portrait] .mj-seat .truncate { font-size: 18px; }
+.mj-stage[data-portrait] .mj-seat .tabular-nums { font-size: 17px; }
+.mj-stage[data-portrait] [data-zone="center"] > :first-child { font-size: 17px; }
+.mj-stage[data-portrait] [data-zone="center"] > :last-child { font-size: 22px; }
+.mj-stage[data-portrait] [data-zone="actions"] { inset: auto auto 318px 360px !important; }
+.mj-stage[data-portrait] [data-zone="actions"] .mj-btn,
+.mj-stage[data-portrait] [data-zone="actions"] .mj-icon-btn {
+  font-size: 21px;
+  min-height: var(--control-size);
+}
+.mj-stage[data-portrait] [aria-modal="true"] {
+  max-height: 1160px;
+  max-width: 666px;
+  height: auto;
+}
+.mj-stage[data-portrait] [role="dialog"] > div:first-child { flex-wrap: wrap; }
+.mj-stage[data-portrait] [role="dialog"] .mj-scroll { font-size: 20px; }
+.mj-stage[data-portrait] [role="dialog"] .mj-icon-btn,
+.mj-stage[data-portrait] [role="dialog"] .mj-btn,
+.mj-stage[data-portrait] [role="alertdialog"] .mj-btn { min-height: 56px; font-size: 19px; }
+.mj-stage[data-portrait] [role="alertdialog"] { width: 580px; padding: 36px; }
+.mj-stage[data-portrait] [role="alertdialog"] p { font-size: 20px; }
+.mj-stage[data-portrait] .mj-slide-up[role="dialog"] {
+  max-width: none;
+  width: 1000px;
+  overflow-y: auto;
+  max-height: 1420px;
+  zoom: .67;
+}
+.mj-stage[data-portrait] .mj-callout, .mj-stage[data-portrait] .mj-discard-pop {
+  left: 360px !important;
+  top: calc(600px + var(--center-space)) !important;
+}
+.mj-stage[data-portrait] .mj-float { top: calc(200px + var(--upper-space)) !important; }
+.mj-stage[data-portrait] .mj-float[data-seat="left"] { left: 130px !important; }
+.mj-stage[data-portrait] .mj-float[data-seat="top"] { left: 360px !important; }
+.mj-stage[data-portrait] .mj-float[data-seat="right"] { left: 590px !important; }
+.mj-stage[data-portrait] .mj-float[data-seat="bottom"] { left: 132px !important; top: calc(804px + var(--lower-space)) !important; }
+
+/* 麻將的牌河維持東南西北相對位置，手牌與副露收在下方兩列。 */
+.mj-felt[data-portrait]::after { inset: calc(366px + var(--center-space)) 79px calc(396px + var(--table-space) * .55); }
+.mj-felt[data-portrait] [data-zone="rack-left"] { inset: 416px auto auto 30px !important; }
+.mj-felt[data-portrait] [data-zone="rack-right"] { inset: 416px 30px auto auto !important; }
+.mj-felt[data-portrait] [data-zone="rack-top"] { inset: 319px auto auto 360px !important; }
+.mj-felt[data-portrait] [data-zone="river-left"] { inset: 540px 456px auto auto !important; }
+.mj-felt[data-portrait] [data-zone="river-right"] { inset: 540px auto auto 456px !important; }
+.mj-felt[data-portrait] [data-zone="river-top"] { inset: auto auto calc(746px + var(--table-space)) 265px !important; }
+.mj-felt[data-portrait] [data-zone="river-bottom"] { inset: 726px auto auto 265px !important; }
+.mj-felt[data-portrait] [data-zone="center"] { inset: 540px auto auto 270px !important; }
+.mj-felt[data-portrait] [data-zone="seat-bottom"] { inset: auto auto 298px 26px !important; translate: 0 calc(var(--table-space) * -.26); }
+.mj-felt[data-portrait] [data-zone="flowers-bottom"] { inset: auto auto 308px 251px !important; translate: 0 calc(var(--table-space) * -.26); }
+.mj-felt[data-portrait] .mj-float[data-seat="bottom"] { top: calc(960px + var(--lower-space)) !important; }
+.mj-felt[data-portrait] [data-zone="flowers-left"] { inset: 260px auto auto 35px !important; }
+.mj-felt[data-portrait] [data-zone="flowers-right"] { inset: 260px 35px auto auto !important; }
+.mj-felt[data-portrait] [data-zone="flowers-top"] { inset: 260px auto auto 268px !important; }
+.mj-felt[data-portrait] [data-zone="hand-bottom"] { inset: auto auto 21px 50px !important; }
+.mj-felt[data-portrait] [data-zone="hand-bottom"] > .flex:not(.relative) { transform: scale(.64); transform-origin: bottom left; }
+.mj-felt[data-portrait] [data-zone="actions"] { inset: auto 24px 217px auto !important; }
+.mj-felt[data-portrait] [data-zone="hint"] { left: 0; max-width: 628px; overflow: auto; }
+.mj-felt[data-portrait] [data-zone="hint"] [role="status"] { font-size: 20px; }
+
+/* 大老二與牌七 */
+.mj-stage[data-portrait]:is(.bt-felt,.sv-felt) [data-zone="seat-bottom"] { inset: 736px auto auto 25px !important; }
+.mj-stage[data-portrait] [data-zone="fan-left"] { inset: 267px auto auto 59px !important; }
+.mj-stage[data-portrait] [data-zone="fan-right"] { inset: 267px 59px auto auto !important; }
+.mj-stage[data-portrait] [data-zone="fan-top"] { inset: 267px auto auto 303px !important; }
+.mj-stage[data-portrait] [data-zone="fan-left"] > .mj-fade-in { transform: scale(.7); transform-origin: top left; }
+.mj-stage[data-portrait] [data-zone="fan-right"] > .mj-fade-in { transform: scale(.7); transform-origin: top right; }
+.mj-stage[data-portrait] [data-zone="fan-top"] > .mj-fade-in { transform: translateX(-51px) scale(.7); transform-origin: top left; }
+.mj-stage[data-portrait] [data-zone="sort"] { inset: 754px 26px auto auto !important; min-height: var(--control-size); font-size: 20px; }
+.mj-stage[data-portrait] [data-zone="covered"] { inset: 736px auto auto 252px !important; }
+.mj-stage[data-portrait]:is(.bt-felt,.sv-felt) [data-zone="hand-bottom"] { inset: auto auto 26px 353px !important; }
+.mj-stage[data-portrait] .poker-hand { display: grid; row-gap: calc(24px + var(--table-space) * .08); }
+.mj-stage[data-portrait]:is(.bt-felt,.sv-felt) [data-zone="actions"] { bottom: calc(318px + var(--table-space) * .18) !important; }
+.mj-stage[data-portrait]:is(.bt-felt,.sv-felt) [data-zone="actions"] button { min-width: 108px; }
+.mj-stage[data-portrait] .poker-hand > * { margin-left: 0 !important; }
+.mj-stage[data-portrait] .bt-actions { width: 670px !important; padding: 8px 14px 14px; }
+.mj-stage[data-portrait] .bt-actions:not(.sh-actions), .mj-stage[data-portrait] .sh-actions > .flex {
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 12px;
+}
+.mj-stage[data-portrait] .bt-actions .flex-1.min-w-0 { flex-basis: 565px; }
+.mj-stage[data-portrait] :is(.bt-status, .sh-status) { font-size: 20px; }
+.mj-stage[data-portrait] :is(.bt-note, .sh-note) { font-size: 16px; }
+.bt-felt[data-portrait] [data-zone="center"], .bt-felt[data-portrait] .bt-emblem { inset: 527px auto auto 360px !important; }
+.bt-felt[data-portrait] [data-zone="center"] { width: 200px; }
+.bt-felt[data-portrait] [data-zone="center"] > div { white-space: normal; overflow-wrap: anywhere; }
+.bt-felt[data-portrait] [data-zone="shown-top"] { inset: 385px auto auto 360px !important; }
+.bt-felt[data-portrait] [data-zone="shown-bottom"] { inset: 666px auto auto 360px !important; }
+.bt-felt[data-portrait] [data-zone="shown-left"] { inset: 527px auto auto 143px !important; }
+.bt-felt[data-portrait] [data-zone="shown-right"] { inset: 527px auto auto 577px !important; }
+.sv-felt[data-portrait] .sv-board { inset: 346px auto auto 38px !important; transform: scale(.88); transform-origin: top left; }
+.sv-felt[data-portrait] [data-zone="center"] { inset: 637px auto auto 360px !important; }
+.sv-felt[data-portrait] [data-zone="center"] > :last-child { white-space: normal; width: 654px; overflow-wrap: anywhere; }
+
+/* 梭哈 */
+.sh-felt[data-portrait] .sh-table { inset: calc(146px + var(--upper-space)) 28px auto !important; width: auto; height: calc(925px + var(--table-space) * .5); margin: 0; }
+.sh-felt[data-portrait] [data-zone="center"] { inset: 663px auto auto 360px !important; width: 644px !important; }
+.sh-felt[data-portrait] [data-zone="seat-bottom"] { inset: 861px auto auto 34px !important; }
+.sh-felt[data-portrait] [data-zone="cards-bottom"] { inset: 847px auto auto 464px !important; }
+.sh-felt[data-portrait] [data-zone="bet-bottom"] { inset: 983px auto auto 138px !important; }
+.sh-felt[data-portrait] [data-zone="seat-topLeft"] { inset: 164px auto auto 80px !important; }
+.sh-felt[data-portrait] [data-zone="seat-topRight"] { inset: 164px 80px auto auto !important; }
+.sh-felt[data-portrait] [data-zone="seat-leftTop"] { inset: 164px auto auto 25px !important; }
+.sh-felt[data-portrait] [data-zone="seat-rightTop"] { inset: 164px 25px auto auto !important; }
+.sh-felt[data-portrait] :is([data-zone="seat-left"], [data-zone="seat-leftBottom"]) { inset: 422px auto auto 25px !important; }
+.sh-felt[data-portrait] :is([data-zone="seat-right"], [data-zone="seat-rightBottom"]) { inset: 422px 25px auto auto !important; }
+.sh-felt[data-portrait] [data-zone="cards-top"] { inset: 251px auto auto 360px !important; }
+.sh-felt[data-portrait] [data-zone="cards-topLeft"] { inset: 251px auto auto 184px !important; }
+.sh-felt[data-portrait] [data-zone="cards-topRight"] { inset: 251px auto auto 536px !important; }
+.sh-felt[data-portrait] [data-zone="cards-leftTop"] { inset: 251px auto auto 129px !important; }
+.sh-felt[data-portrait] [data-zone="cards-rightTop"] { inset: 251px auto auto 591px !important; }
+.sh-felt[data-portrait] :is([data-zone="cards-left"], [data-zone="cards-leftBottom"]) { inset: 508px auto auto 129px !important; }
+.sh-felt[data-portrait] :is([data-zone="cards-right"], [data-zone="cards-rightBottom"]) { inset: 508px auto auto 591px !important; }
+.sh-felt[data-portrait] [data-zone="bet-top"] { inset: 384px auto auto 360px !important; }
+.sh-felt[data-portrait] [data-zone="bet-topLeft"] { inset: 384px auto auto 184px !important; }
+.sh-felt[data-portrait] [data-zone="bet-topRight"] { inset: 384px auto auto 536px !important; }
+.sh-felt[data-portrait] [data-zone="bet-leftTop"] { inset: 384px auto auto 129px !important; }
+.sh-felt[data-portrait] [data-zone="bet-rightTop"] { inset: 384px auto auto 591px !important; }
+.sh-felt[data-portrait] :is([data-zone="bet-left"], [data-zone="bet-leftBottom"]) { inset: 638px auto auto 129px !important; }
+.sh-felt[data-portrait] :is([data-zone="bet-right"], [data-zone="bet-rightBottom"]) { inset: 638px auto auto 591px !important; }
+.sh-felt[data-portrait] [data-zone="actions"] { inset: auto auto 30px 360px !important; }
+.sh-felt[data-portrait] [data-zone="result"]:not(.inset-0) { inset: 410px auto auto 360px !important; }
+.sh-felt[data-portrait] .sh-last-action { inset: calc(1020px + var(--lower-space)) auto auto 100px; width: 520px; font-size: 19px; }
+.sh-felt[data-portrait] .sh-hand-text { font-size: 17px; height: 24px; }
+.sh-felt[data-portrait] .sh-pre { font-size: 19px; min-height: var(--control-size); }
+.sh-felt[data-portrait] [data-zone="controls-left"] { z-index: 34; }
+.sh-felt[data-portrait] [data-zone="controls-left"] > div { top: calc(6px + var(--control-size)); }
+.sh-felt[data-portrait] .sh-actions .mj-btn { padding-inline: 14px; }
+.sh-felt[data-portrait] [data-zone="log"] { width: 346px !important; }

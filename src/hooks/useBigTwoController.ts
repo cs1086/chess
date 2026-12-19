@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import { ref, runTransaction, update } from 'firebase/database';
+import { ref, runTransaction, serverTimestamp } from 'firebase/database';
+import { nextTurnStamp, tableTurnStart } from '../utils/tableClock';
 import { db } from '../firebase/config';
+import { setMatchStatus } from '../firebase/setMatchStatus';
 import type { BigTwoGameState } from '../types';
 import {
     isBigTwoBot, isLegacyBigTwo, isMatchOver, markActive, normalizeBigTwoState, passTurn, playCards, readyForNextGame,
@@ -19,30 +21,12 @@ const AUTO_DELAY_MS = 900;
 /** 房主（或玩家本人）沒反應時，其他玩家的瀏覽器多等這麼久再接手 */
 const BACKUP_DELAY_MS = 3000;
 
-/**
- * 這個瀏覽器第一次看到某個回合的時間。同一個回合永遠回傳同一個值，
- * 所以可以在 render 時呼叫；倒數和代打都從這個時間開始算。
- */
-const firstSeen = new Map<string, number>();
-function firstSeenAt(key: string): number {
-    let t = firstSeen.get(key);
-    if (t === undefined) {
-        t = Date.now();
-        firstSeen.set(key, t);
-        if (firstSeen.size > 500) {
-            const oldest = firstSeen.keys().next().value;
-            if (oldest !== undefined) firstSeen.delete(oldest);
-        }
-    }
-    return t;
-}
-
 export interface BigTwoTurn {
     key: string;
     actorId: string | null;
     phase: 'play' | 'result';
     limitMs: number;
-    /** 倒數從什麼時候開始（這個瀏覽器第一次看到這個回合的時間；每局第一手再加上發牌動畫） */
+    /** 倒數從什麼時候開始（依伺服器時間；每局第一手再加上發牌動畫） */
     startedAt: number;
 }
 
@@ -64,13 +48,14 @@ export async function commitBigTwoAction(
             run.before = normalizeBigTwoState(current);
             run.after = action(run.before) ?? undefined;
             if (!run.after) return; // 動作不合法：放棄
-            return toFirebaseValue(run.after);
+            const turnStartedAt = nextTurnStamp(run.before.turnStartedAt, describeTurn(run.before).key, describeTurn(run.after).key, serverTimestamp);
+            return toFirebaseValue({ ...run.after, turnStartedAt });
         });
         const { before, after } = run;
         if (!result.committed || !before || !after) return null;
         // 房間狀態跟著「一場」走：局與局之間仍是進行中（大廳顯示觀戰），整場打完才算結束
         if (roomId && isMatchOver(before) !== isMatchOver(after)) {
-            await update(ref(db, `rooms/${roomId}`), { status: isMatchOver(after) ? 'ended' : 'playing' });
+            await setMatchStatus(roomId, gameId, isMatchOver(after) ? 'ended' : 'playing');
         }
         return after;
     } catch (err) {
@@ -95,6 +80,8 @@ function describeTurn(state: BigTwoGameState): Omit<BigTwoTurn, 'startedAt'> {
 }
 
 interface ControllerOptions {
+    connected?: boolean | null;
+    serverOffset?: number;
     state: BigTwoGameState | null;
     gameId: string | null;
     roomId: string | undefined;
@@ -112,7 +99,7 @@ interface ControllerOptions {
  * 電腦和代打由房主的瀏覽器負責；房主也不在時，其他玩家的瀏覽器晚幾秒接手。
  * 每個動作都用 transaction 檢查過才寫入，所以多個瀏覽器同時代打也只會生效一次。
  */
-export function useBigTwoController({ state, gameId, roomId, hostId, userId, presentIds, awayIds }: ControllerOptions) {
+export function useBigTwoController({ state, gameId, roomId, hostId, connected = true, serverOffset = 0, userId, presentIds, awayIds }: ControllerOptions) {
     const presentKey = presentIds.join('|');
     const awayKey = awayIds.join('|');
     const described = useMemo(() => (state && !isLegacyBigTwo(state) ? describeTurn(state) : null), [state]);
@@ -120,8 +107,8 @@ export function useBigTwoController({ state, gameId, roomId, hostId, userId, pre
     const turn = useMemo<BigTwoTurn | null>(() => {
         if (!state || !described || !turnKey) return null;
         const fresh = state.gameStatus === 'playing' && state.firstPlay;
-        return { ...described, startedAt: firstSeenAt(turnKey) + (fresh ? DEAL_INTRO_MS : 0) };
-    }, [state, described, turnKey]);
+        return { ...described, startedAt: tableTurnStart(turnKey, state.turnStartedAt, serverOffset) + (fresh ? DEAL_INTRO_MS : 0) };
+    }, [state, described, turnKey, serverOffset]);
 
     const commit = useCallback(
         (action: (s: BigTwoGameState) => BigTwoGameState | null) =>
@@ -132,13 +119,14 @@ export function useBigTwoController({ state, gameId, roomId, hostId, userId, pre
     /** 玩家自己的動作：順便把超時次數歸零 */
     const act = useCallback(
         (action: (s: BigTwoGameState, me: string) => BigTwoGameState | null) => {
-            if (!userId) return Promise.resolve(null);
+            if (!connected || !userId || !turn) return Promise.resolve(null);
             return commit(s => {
+                if (describeTurn(s).key !== turn.key) return null;
                 const next = action(s, userId);
                 return next ? markActive(next, userId) : null;
             });
         },
-        [commit, userId]
+        [commit, userId, turn, connected]
     );
 
     const actions = useMemo(() => ({
@@ -151,7 +139,7 @@ export function useBigTwoController({ state, gameId, roomId, hostId, userId, pre
 
     // 驅動：電腦出手、托管、代打、超時、自動開下一局
     useEffect(() => {
-        if (!state || !turn || !gameId || !userId || isLegacyBigTwo(state)) return;
+        if (!connected || !state || !turn || !gameId || !userId || isLegacyBigTwo(state)) return;
         const mySeat = state.players.findIndex(p => p.id === userId);
         const amHost = hostId === userId;
         if (mySeat < 0 && !amHost) return;
@@ -189,9 +177,12 @@ export function useBigTwoController({ state, gameId, roomId, hostId, userId, pre
                 action = s => runTimeoutStep(s, actorId);
             }
         }
-        const timer = setTimeout(() => { commit(action); }, delay);
+        // 斷線時的倒數可能在恢復連線後才送達，此時當事人可能已再次輪到，須核對原回合。
+        const timer = setTimeout(() => {
+            void commit(s => describeTurn(s).key === turn.key ? action(s) : null);
+        }, delay);
         return () => clearTimeout(timer);
-    }, [state, turn, gameId, userId, hostId, presentKey, awayKey, commit]);
+    }, [connected, state, turn, gameId, userId, hostId, presentKey, awayKey, commit]);
 
     return { turn, actions };
 }
