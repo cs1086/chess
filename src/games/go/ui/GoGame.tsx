@@ -310,9 +310,9 @@ export function GoGame(props: BoardGameProps<GoState>) {
                     {!scoring && <div className="go-score-sub">勝負線 {quarterText(score.line)} 子：黑方數子大於它就勝</div>}
                     {scoring && (
                         <>
-                            <div className={`go-timer ${left < 30_000 ? 'is-low' : ''}`}>
+                            {gp.scoreEndsAt > 0 && <div className={`go-timer ${left < 30_000 ? 'is-low' : ''}`}>
                                 確認時間<b>{formatClock(left)}</b>
-                            </div>
+                            </div>}
                             <div className="go-agree">
                                 {[0, 1].map(side => {
                                     const c = colorOfSeat(gp, side);
@@ -328,8 +328,9 @@ export function GoGame(props: BoardGameProps<GoState>) {
                             </div>
                             <div className="go-score-sub">
                                 {spectating
-                                    ? '雙方正在確認死子：都同意，或確認時間到，就依標記計分。'
-                                    : '點棋子切換死活（整串一起）；系統判定確定活棋的要長按或 Shift＋點擊。標記一改，雙方都要重新同意；確認時間到就依當下的標記計分。'}
+                                    ? '雙方正在確認死子，雙方同意後就依標記計分。'
+                                    : '點棋子切換死活（整串一起）；系統判定確定活棋的要長按或 Shift＋點擊。標記一改，雙方都要重新同意。'}
+                                {gp.scoreEndsAt > 0 && '確認時間到就依當下的標記計分。'}
                             </div>
                         </>
                     )}

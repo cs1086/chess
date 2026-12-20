@@ -67,6 +67,7 @@ interface ConsoleProps {
     state: MahjongGameState;
     seatPos: SeatPos[];
     activeSeat: number | null;
+    myTurn: boolean;
     myTimer: SeatTimer | null;
     handKey: string;
 }
@@ -84,15 +85,15 @@ const GLOW_STYLE: Record<SeatPos, React.CSSProperties> = {
     right: { top: 24, bottom: 24, right: 0, width: 4 },
 };
 
-export const CenterConsole = React.memo(function CenterConsole({ state, seatPos, activeSeat, myTimer, handKey }: ConsoleProps) {
+export const CenterConsole = React.memo(function CenterConsole({ state, seatPos, activeSeat, myTurn, myTimer, handKey }: ConsoleProps) {
     const n = state.players.length;
     const fresh = state.gameStatus === 'playing' && state.players.every(p => (p.discardCount || 0) === 0 && (p.melds || []).length === 0);
 
     const left = drawableCount(state);
-    const status = myTimer ? (
+    const status = myTurn ? (
         <>
-            <Countdown key={myTimer.startedAt} timer={myTimer} warn />
-            <div className="text-[12px] font-bold text-[#e9d9b0]">輪到你了</div>
+            {myTimer && <Countdown key={myTimer.startedAt} timer={myTimer} warn />}
+            <div className={myTimer ? "text-[12px] font-bold text-[#e9d9b0]" : "text-[20px] font-bold text-[#ffe9b0]"}>輪到你了</div>
         </>
     ) : (
         <>

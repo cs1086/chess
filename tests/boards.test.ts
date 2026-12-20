@@ -40,6 +40,13 @@ function persisted(state: unknown) {
 
 for (const type of Object.keys(BOARD_KIND_OF) as (keyof typeof BOARD_KIND_OF)[]) {
     const mod = boardModuleFor(type)!;
+    test(`${mod.kind} · 預設不計時，重連後仍無截止時間`, () => {
+        for (const options of [{}, resolveOptions(type, undefined)]) {
+            const s = mod.normalize(persisted(mod.create(players, options, at)));
+            assert.equal(mod.deadline ? mod.deadline(s) : deadlineOf(s), null);
+        }
+    });
+
     test(`${mod.kind} · 觀戰權限、離線判負、重連、雙方同意再戰`, () => {
         const original = mod.create(players, resolveOptions(type, {}, false), at);
         const s = mod.normalize(persisted(original));
@@ -127,7 +134,7 @@ test('西洋棋 · 每步重連，愚人將死', () => {
 });
 
 test('五子棋 · 五子連線、勝負、逾時寬限', () => {
-    let s = createGomoku(players, {}, at);
+    let s = createGomoku(players, { clock: 'std' }, at);
     const deadline = deadlineOf(s)!;
     assert.equal(timeout(s, deadline + GRACE_MS), null);
     assert.equal(timeout(s, deadline + GRACE_MS + 1)?.end?.winner, 1);
@@ -139,6 +146,14 @@ test('五子棋 · 五子連線、勝負、逾時寬限', () => {
     assert.equal(s.pos.line.length, 5);
 });
 
+test('圍棋 · 手動開啟計時後，數子仍有三分鐘確認時間', () => {
+    let s = createGo(players, { size: '9', clock: 'auto' }, at);
+    s = playGo(s, 0, 34, at + 100)!;
+    s = passGo(s, 1, at + 200)!;
+    s = passGo(s, 0, at + 300)!;
+    assert.equal(goDeadline(s), at + 300 + 180_000);
+});
+
 test('圍棋 · 虛手、數子、重連後雙方同意結果', () => {
     let s = createGo(players, { size: '9' }, at);
     s = playGo(s, 0, 34, at + 100)!;
@@ -146,9 +161,10 @@ test('圍棋 · 虛手、數子、重連後雙方同意結果', () => {
     s = passGo(s, 0, at + 300)!;
     s = normalizeGo(persisted(passGo(s, 1, at + 400)));
     assert.ok(goClockPaused(s));
-    assert.equal(goDeadline(s), s.pos.scoreEndsAt);
+    assert.equal(goDeadline(s), null);
     assert.equal(agreeGo(s, 0, at + 450), null);
     s = setInitialDead(s, 1, [], at + 500)!;
+    assert.equal(goDeadline(s), null);
     assert.equal(agreeGo(s, 0, at + 550, 'stale'), null);
     s = normalizeGo(persisted(agreeGo(s, 0, at + 600)));
     assert.equal(s.status, 'playing');
@@ -157,8 +173,19 @@ test('圍棋 · 虛手、數子、重連後雙方同意結果', () => {
     assert.deepEqual(finished.left, s.left);
 });
 
-test('陸軍棋 · 隱藏敵方佈陣、觀戰無合法步、步時到跳過', () => {
+test('陸軍棋 · 預設佈陣不會自動開戰，開戰後不跳步', () => {
     let s = createArmy(players, {}, at);
+    assert.equal(armyTimeout(s, at + 180_000), null);
+    s = lockSetup(s, 0, PRESETS[0].setup, at + 200_000)!;
+    s = normalizeArmy(persisted(lockSetup(s, 1, PRESETS[1].setup, at + 210_000)));
+    assert.equal(s.pos.phase, 'play');
+    assert.equal(armyDeadline(s), null);
+    assert.equal(armyTimeout(s, at + 300_000), null);
+});
+
+test('陸軍棋 · 隱藏敵方佈陣、觀戰無合法步、步時到跳過', () => {
+    let s = createArmy(players, { setup: '90', step: '30' }, at);
+    assert.equal(armyDeadline(s), at + 90_000);
     s = lockSetup(s, 0, PRESETS[0].setup, at + 100)!;
     s = normalizeArmy(persisted(lockSetup(s, 1, PRESETS[1].setup, at + 200)));
     const watcher = viewFor(gameOf(s), -1);

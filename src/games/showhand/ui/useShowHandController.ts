@@ -114,7 +114,7 @@ export function useShowHandController({ state, gameId, roomId, hostId, connected
         /** 下注動作：超過每步秒數的部分從延時額度扣 */
         move: (move: ShowHandMove) => {
             // 以按下按鈕時的用量計算，交易重試不額外扣除延時額度。
-            const used = turn?.phase === 'bet' ? Date.now() - turn.startedAt - turn.limitMs : 0;
+            const used = turn?.phase === 'bet' && turn.limitMs > 0 ? Date.now() - turn.startedAt - turn.limitMs : 0;
             return act((s, me) => {
                 const next = applyAction(s, me, move);
                 return next && used > 0 ? spendTimeBank(next, me, used) : next;
@@ -159,6 +159,8 @@ export function useShowHandController({ state, gameId, roomId, hostId, connected
                     // 託管：本人的瀏覽器出手；人不在（離開房間、離線太久）：房主代打（能過就過，否則棄牌）
                     const primary = actor.auto && !gone ? actorId === userId : amHost;
                     consider(after(SH_TIMING.autoDelayMs + (primary ? 0 : backup)), s => runBotStep(s, actorId));
+                } else if (!turn.limitMs) {
+                    continue;
                 } else if (actorId === userId) {
                     consider(after(turn.limitMs + (state.phase === 'bet' ? actor.bankMs : 0)), s => runTimeoutStep(s, userId));
                 } else {

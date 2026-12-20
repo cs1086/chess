@@ -153,11 +153,13 @@ export function useSevensController({ state, gameId, roomId, hostId, connected =
             if (isSevensBot(actorId)) {
                 delay = after(botThinkMs(turn.key) + (amHost ? 0 : backup));
                 action = s => runBotStep(s, actorId);
-            } else if (actor.auto || (gone && takeover)) {
+            } else if (actor.auto || (gone && takeover) || (!turn.limitMs && !present.includes(actorId))) {
                 // 託管：本人的瀏覽器出手；人不在（離開房間、離線太久）：房主代打
                 const primary = actor.auto && !gone ? actorId === userId : amHost;
                 delay = after(SEVENS_TIMING.autoDelayMs + (primary ? 0 : backup));
                 action = s => runBotStep(s, actorId);
+            } else if (!turn.limitMs) {
+                return;
             } else if (actorId === userId) {
                 delay = after(turn.limitMs);
                 action = s => runTimeoutStep(s, userId);

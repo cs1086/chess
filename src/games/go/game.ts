@@ -9,7 +9,7 @@
  */
 import type { BoardState, ClockConfig, EndReason, GameEnd, Seat, Series } from '../common/types';
 import { isBotId } from '../common/types';
-import { GRACE_MS, advanceTurn, baseState, deadlineOf, finish, isFlagged, normalizeBase, pushEvent, timeout, undoPlies } from '../common/envelope';
+import { GRACE_MS, advanceTurn, baseState, deadlineOf, finish, isFlagged, isTimed, normalizeBase, pushEvent, timeout, undoPlies } from '../common/envelope';
 import { asNumber, asRecord, toArray } from '../../utils/firebaseValue';
 import {
     BLACK, COLOR_NAME, COLOR_SHORT, MAX_HANDICAP, PASS, STANDARD_KOMI, TAIWAN_KOMI, WHITE, firstColor, isBoardSize, komiTotal, other, pointName,
@@ -60,6 +60,7 @@ export type GoState = BoardState<GoPos, GoMove>;
 
 /** 數子階段的確認計時（規格 §4.2(6)：即時局 180 秒；任何標記變更都重設） */
 export const SCORE_MS = 180_000;
+const scoreDeadline = (s: GoState, now: number) => isTimed(s.clock) ? now + SCORE_MS : 0;
 /** 開局取消：雙方合計前 6 手內（規格 §2.7） */
 export const CANCEL_MOVES = 6;
 /** 真人對真人每人每盤最多悔棋幾次（規格 §3.10） */
@@ -102,7 +103,7 @@ export const GO_CLOCKS: Record<string, GoClockSpec> = {
     abs: { label: '包干制（依棋盤大小）', of: size => ({ main: BY_SIZE(5, 10, 20)(size), byo: 0, periods: 0, inc: 0 }) },
     none: { label: '不計時', of: () => ({ main: 0, byo: 0, periods: 0, inc: 0 }) },
 };
-export const GO_DEFAULT_CLOCK = 'auto';
+export const GO_DEFAULT_CLOCK = 'none';
 
 export function goClock(key: string, size: GoSize): ClockConfig {
     const c = (GO_CLOCKS[key] ?? GO_CLOCKS[GO_DEFAULT_CLOCK]).of(size);
@@ -326,7 +327,7 @@ export function passGo(s: GoState, side: number, now: number, streak?: number): 
 /** 進入數子階段：主棋鐘暫停、確認計時開始；有電腦時輪到電腦表態（控制器才會問電腦） */
 function enterScoring(s: GoState, now: number): GoState {
     const bot = s.seats.findIndex(p => isBotId(p.id));
-    const pos: GoPos = { ...s.pos, phase: 'scoring', dead: [], estimated: false, agree: ['', ''], resumeReq: [false, false], scoreEndsAt: now + SCORE_MS };
+    const pos: GoPos = { ...s.pos, phase: 'scoring', dead: [], estimated: false, agree: ['', ''], resumeReq: [false, false], scoreEndsAt: scoreDeadline(s, now) };
     return pushEvent({ ...s, pos, turn: bot >= 0 ? bot : s.turn, offer: null }, { type: 'pass', call: '數子' });
 }
 
@@ -339,12 +340,12 @@ export function setInitialDead(s: GoState, k: number, dead: readonly number[], n
     if (!scoringNow(s) || s.pos.estimated) return null;
     const pos = positionOf(s);
     if (!pos || scoringRound(pos) !== k) return null;
-    return { ...s, pos: { ...s.pos, dead: normalizeDead(pos.board, s.pos.size, dead), estimated: true, agree: ['', ''], scoreEndsAt: now + SCORE_MS } };
+    return { ...s, pos: { ...s.pos, dead: normalizeDead(pos.board, s.pos.size, dead), estimated: true, agree: ['', ''], scoreEndsAt: scoreDeadline(s, now) } };
 }
 
 /** 標記變更：雙方的同意都失效，確認計時重新開始 */
 function withMarks(s: GoState, dead: number[], now: number): GoState {
-    return { ...s, pos: { ...s.pos, dead, estimated: true, agree: ['', ''], scoreEndsAt: now + SCORE_MS } };
+    return { ...s, pos: { ...s.pos, dead, estimated: true, agree: ['', ''], scoreEndsAt: scoreDeadline(s, now) } };
 }
 
 /** 點一下切換整串棋的死活（確定活棋要長按，由畫面先擋；這裡一律照做） */

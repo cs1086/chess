@@ -15,7 +15,7 @@ export interface CreateRoomModalProps {
 export function CreateRoomModal({initial, onClose, onCreate}: CreateRoomModalProps) {
     const [game, setGame] = useState(initial);
     const [password, setPassword] = useState('');
-    const [watch, setWatch] = useState(true);
+    const [watch, setWatch] = useState(false);
     const [bots, setBots] = useState(false);
     const [values, setValues] = useState<Partial<Record<GameType, Record<string, string>>>>({});
     const [sending, setSending] = useState(false);

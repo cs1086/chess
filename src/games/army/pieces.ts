@@ -173,9 +173,9 @@ export function ruleTags(rules: ArmyRules): string[] {
 
 /** 佈陣時間 */
 export const SETUP_MS = 90_000;
-/** 每步秒數的選項（預設 30 秒） */
-export const STEP_SECONDS = [15, 30, 60];
-export const DEFAULT_STEP_SECONDS = 30;
+/** 每步秒數的選項（0 為不計時） */
+export const STEP_SECONDS = [0, 15, 30, 60];
+export const DEFAULT_STEP_SECONDS = 0;
 /** 累計逾時幾次判負 */
 export const MAX_TIMEOUTS = 5;
 /** 雙方合計連續幾步沒有碰子判和 */

@@ -64,7 +64,7 @@ export async function commitBigTwoAction(
     }
 }
 
-function describeTurn(state: BigTwoGameState): Omit<BigTwoTurn, 'startedAt'> {
+function describeTurn(state: BigTwoGameState, timed = false): Omit<BigTwoTurn, 'startedAt'> {
     if (state.gameStatus === 'ended') {
         return { key: `end:${state.round}`, actorId: null, phase: 'result', limitMs: RESULT_LIMIT_MS };
     }
@@ -75,7 +75,7 @@ function describeTurn(state: BigTwoGameState): Omit<BigTwoTurn, 'startedAt'> {
         key: `${state.round}:${state.trickNo}:${left}:${passed}:${state.currentTurn}`,
         actorId: state.currentTurn || null,
         phase: 'play',
-        limitMs: TURN_LIMIT_MS,
+        limitMs: timed ? TURN_LIMIT_MS : 0,
     };
 }
 
@@ -88,6 +88,7 @@ interface ControllerOptions {
     hostId: string | undefined;
     /** 觀戰的人傳 undefined：只看不動作 */
     userId: string | undefined;
+    timed: boolean;
     /** 還在房間裡的玩家 */
     presentIds: string[];
     /** 離線太久的玩家：由電腦代打，回來就自動交還 */
@@ -99,10 +100,10 @@ interface ControllerOptions {
  * 電腦和代打由房主的瀏覽器負責；房主也不在時，其他玩家的瀏覽器晚幾秒接手。
  * 每個動作都用 transaction 檢查過才寫入，所以多個瀏覽器同時代打也只會生效一次。
  */
-export function useBigTwoController({ state, gameId, roomId, hostId, connected = true, serverOffset = 0, userId, presentIds, awayIds }: ControllerOptions) {
+export function useBigTwoController({ state, gameId, roomId, hostId, connected = true, serverOffset = 0, userId, timed, presentIds, awayIds }: ControllerOptions) {
     const presentKey = presentIds.join('|');
     const awayKey = awayIds.join('|');
-    const described = useMemo(() => (state && !isLegacyBigTwo(state) ? describeTurn(state) : null), [state]);
+    const described = useMemo(() => (state && !isLegacyBigTwo(state) ? describeTurn(state, timed) : null), [state, timed]);
     const turnKey = described ? `${gameId}|${described.key}` : null;
     const turn = useMemo<BigTwoTurn | null>(() => {
         if (!state || !described || !turnKey) return null;
@@ -168,6 +169,8 @@ export function useBigTwoController({ state, gameId, roomId, hostId, connected =
                 const primary = actor.auto && !gone ? actorId === userId : amHost;
                 delay = after(AUTO_DELAY_MS + (primary ? 0 : backup));
                 action = s => runBotStep(s, actorId);
+            } else if (!turn.limitMs) {
+                return;
             } else if (actorId === userId) {
                 delay = after(turn.limitMs);
                 action = s => runTimeoutStep(s, userId);

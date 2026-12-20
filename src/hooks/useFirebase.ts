@@ -171,7 +171,7 @@ export const useFirebase = (initialUserId: string | null) => {
         return rooms.filter(r => !usersLoaded || r.status === 'waiting' || playersAwayFor(r, allUsers, now) < LOBBY_HIDE_MS);
     }, [rooms, allUsers, clock, serverOffset, usersLoaded]);
 
-    const createRoom = async (gameType: GameType, password?: string, allowSpectators: boolean = true, fillWithBots: boolean = false, options?: Record<string, string>) => {
+    const createRoom = async (gameType: GameType, password?: string, allowSpectators: boolean = false, fillWithBots: boolean = false, options?: Record<string, string>) => {
         if (!connected || !user || currentRoom || entering.current) return;
         clearNotice();
         entering.current = true;
@@ -574,7 +574,7 @@ export const useFirebase = (initialUserId: string | null) => {
         return out;
     }, [boardState, allUsers, usersLoaded, clock, serverOffset]);
 
-    const tablePlayers = bigTwoState?.players ?? sevensState?.players ?? showHandState?.players;
+    const tablePlayers = bigTwoState?.players ?? sevensState?.players ?? showHandState?.players ?? mahjongState?.players;
     const awayIds = useMemo(() => {
         if (!tablePlayers || !usersLoaded) return [];
         const now = clock + serverOffset;
@@ -615,6 +615,7 @@ export const useFirebase = (initialUserId: string | null) => {
         leaveSpectating,
         leaveBigTwoMatch,
         restartBigTwoMatch,
+        mahjongAwayIds: awayIds,
         bigTwoAwayIds: awayIds,
         sevensState,
         sevensAwayIds: awayIds,

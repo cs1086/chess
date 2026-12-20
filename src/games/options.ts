@@ -47,7 +47,19 @@ export const LEVEL_OPTION: OptionDef = {
     botOnly: true,
 };
 
+function tableClock(timedLabel: string): OptionDef {
+    return {
+        key: 'clock', label: '出手時間', default: 'none',
+        choices: [
+            { value: 'none', label: '不計時' },
+            { value: 'standard', label: timedLabel },
+        ],
+    };
+}
+
 export const GAME_OPTIONS: Partial<Record<GameType, OptionDef[]>> = {
+    big_two: [tableClock('每手 20 秒')],
+    mahjong: [tableClock('打牌 15 秒、吃碰槓胡 10 秒')],
     army_chess: [
         ...RULE_CHOICES.map(r => ({
             key: r.key,

@@ -93,7 +93,7 @@ export const MahjongRules: React.FC<{ onClose: () => void }> = ({ onClose }) => 
                             <p><b className="text-[#ffd54a]">打牌：</b>點一下選牌，再點一下（或連點兩下）打出。也可以用 ← → 選牌、Enter 打出。</p>
                             <p><b className="text-[#ffd54a]">聽牌提示：</b>打掉後就能聽牌的牌，上面會標「聽」；選起來會顯示會聽哪些牌、還剩幾張。</p>
                             <p><b className="text-[#ffd54a]">吃碰槓胡：</b>出現按鈕時點選，或按 H 胡、G 槓、P 碰、C 吃、空白鍵過。能吃好幾種時會讓你選。</p>
-                            <p><b className="text-[#ffd54a]">時間：</b>打牌 15 秒、吃碰槓胡 10 秒。時間到會替你打掉剛摸的牌；連續兩次超時會自動托管，按「取消托管」就能拿回來。</p>
+                            <p><b className="text-[#ffd54a]">時間：</b>預設不計時。開啟計時後，打牌 15 秒、吃碰槓胡 10 秒。時間到會替你打掉剛摸的牌；連續兩次超時會自動托管，按「取消托管」就能拿回來。</p>
                             <p><b className="text-[#ffd54a]">離開：</b>牌局中離開，你的位子改由電腦托管，其他人可以繼續打。</p>
                         </div>
                     )}

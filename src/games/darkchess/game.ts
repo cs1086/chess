@@ -53,7 +53,7 @@ export const DC_CLOCKS: Record<string, ClockChoice> = {
     '3m+2': { label: '閃電：局時 3 分・每步加 2 秒', mainMs: 3 * 60_000, byoMs: 0, incMs: 2_000 },
     none: { label: '不計時', mainMs: 0, byoMs: 0, incMs: 0 },
 };
-export const DC_DEFAULT_CLOCK = '5m20s';
+export const DC_DEFAULT_CLOCK = 'none';
 
 /** 開一盤新棋（deal 給測試用；平常隨機洗牌） */
 export function createDarkChess(seats: Seat[], options: Record<string, string>, now: number, series?: Series, deal: string = shuffleDeal()): DcState {

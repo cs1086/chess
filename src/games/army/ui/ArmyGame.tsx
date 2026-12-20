@@ -167,9 +167,9 @@ export function ArmyGame(props: BoardGameProps<ArmyState>) {
             return { main, sub: '雙方的棋子都已經翻開', counter: setupPhase ? undefined : `共 ${state.history.length} 步` };
         }
         if (setupPhase) {
-            const deadline = armyDeadline(state) ?? ctx.now;
-            const left = deadline - ctx.now;
-            const countdown = <div className={`ar-countdown ${left <= 15_000 ? 'is-low' : ''}`}>{mmss(left)}</div>;
+            const deadline = armyDeadline(state);
+            const left = deadline === null ? null : deadline - ctx.now;
+            const countdown = left !== null && <div className={`ar-countdown ${left <= 15_000 ? 'is-low' : ''}`}>{mmss(left)}</div>;
             if (spectating) {
                 return {
                     main: '雙方佈陣中',

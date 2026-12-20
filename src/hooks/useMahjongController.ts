@@ -72,7 +72,7 @@ export async function commitMahjongAction(
     }
 }
 
-function describeTurn(state: MahjongGameState): Omit<MahjongTurn, 'startedAt'> {
+function describeTurn(state: MahjongGameState, timed = false): Omit<MahjongTurn, 'startedAt'> {
     if (state.gameStatus === 'ended') {
         return { key: `end:${state.round}:${state.lianZhuangCount}`, actorId: null, phase: 'result', limitMs: RESULT_LIMIT_MS };
     }
@@ -89,7 +89,7 @@ function describeTurn(state: MahjongGameState): Omit<MahjongTurn, 'startedAt'> {
         key: `${state.round}:${state.lianZhuangCount}:${discards}:${meldTiles}:${state.wall.length}:${actorId}:${kind}:${phase}:${state.pendingAction?.targetPlayers?.[0] ?? ''}`,
         actorId,
         phase,
-        limitMs: phase === 'claim' ? CLAIM_LIMIT_MS : TURN_LIMIT_MS,
+        limitMs: !timed ? 0 : phase === 'claim' ? CLAIM_LIMIT_MS : TURN_LIMIT_MS,
     };
 }
 
@@ -101,8 +101,10 @@ interface ControllerOptions {
     roomId: string | undefined;
     hostId: string | undefined;
     userId: string | undefined;
+    timed: boolean;
     /** 還在房間裡的玩家（離開的人的托管位子由房主代打，不用多等） */
     presentIds: string[];
+    awayIds: string[];
 }
 
 /**
@@ -110,9 +112,10 @@ interface ControllerOptions {
  * 電腦和沒反應的玩家由房主的瀏覽器代打；房主也不在時，其他玩家的瀏覽器晚幾秒接手。
  * 每個動作都用 transaction 檢查過才寫入，所以多個瀏覽器同時代打也只會生效一次。
  */
-export function useMahjongController({ state, gameId, roomId, hostId, connected = true, serverOffset = 0, userId, presentIds }: ControllerOptions) {
+export function useMahjongController({ state, gameId, roomId, hostId, connected = true, serverOffset = 0, userId, timed, presentIds, awayIds }: ControllerOptions) {
     const presentKey = presentIds.join('|');
-    const described = useMemo(() => (state ? describeTurn(state) : null), [state]);
+    const awayKey = awayIds.join('|');
+    const described = useMemo(() => (state ? describeTurn(state, timed) : null), [state, timed]);
     const turnKey = described ? `${gameId}|${described.key}` : null;
     const turn = useMemo<MahjongTurn | null>(() => {
         if (!state || !described || !turnKey) return null;
@@ -181,14 +184,17 @@ export function useMahjongController({ state, gameId, roomId, hostId, connected 
                 const mine = actorId === userId || (ownerGone && amHost);
                 delay = after(AUTO_DELAY_MS + (mine ? 0 : backup));
                 action = s => runAutoStep(s, actorId, true);
+            } else if (turn.phase === 'draw' && actorId === userId) {
+                delay = after(SELF_DRAW_DELAY_MS);
+                action = s => drawTile(s, userId);
+            } else if (!turn.limitMs) {
+                // 不計時仍讓離線的座位有人代打，避免整桌停住。
+                if (presentKey.split('|').includes(actorId) && !awayKey.split('|').includes(actorId)) return;
+                delay = after(AUTO_DELAY_MS + (amHost ? 0 : backup));
+                action = s => runAutoStep(s, actorId, false);
             } else if (actorId === userId) {
-                if (turn.phase === 'draw') {
-                    delay = after(SELF_DRAW_DELAY_MS);
-                    action = s => drawTile(s, userId);
-                } else {
-                    delay = after(turn.limitMs);
-                    action = s => runTimeoutStep(s, userId);
-                }
+                delay = after(turn.limitMs);
+                action = s => runTimeoutStep(s, userId);
             } else {
                 // 別的玩家沒反應（可能斷線了）：多等一下再替他走
                 delay = after((turn.phase === 'draw' ? 0 : turn.limitMs) + backup + 2000);
@@ -200,7 +206,7 @@ export function useMahjongController({ state, gameId, roomId, hostId, connected 
             void commit(s => describeTurn(s).key === turn.key ? action(s) : null);
         }, delay);
         return () => clearTimeout(timer);
-    }, [connected, state, turn, gameId, userId, hostId, presentKey, commit]);
+    }, [connected, state, turn, gameId, userId, hostId, presentKey, awayKey, commit]);
 
     return { turn, actions };
 }

@@ -93,9 +93,11 @@ export function ShRules({ rules, players, onClose }: { rules: ShowHandRules; pla
                     )}
                     {tab === '計時與託管' && (
                         <div>
-                            <Row k="每步" v={`${rules.turnSeconds} 秒${rules.chooseUp ? `；選明牌 ${rules.chooseSeconds} 秒` : ''}。發牌、開牌的動畫時間不算`} />
-                            <Row k="延時額度" v={`每人每場 ${rules.timeBankSeconds} 秒：每步的時間用完會自動動用（圈圈變橘色），用完不補`} />
-                            <Row k="逾時" v="能過牌就自動過牌，否則自動棄牌；不會自動跟注或梭哈。連續 2 次逾時改為託管" />
+                            {rules.turnSeconds ? <>
+                                <Row k="每步" v={`${rules.turnSeconds} 秒${rules.chooseUp ? `；選明牌 ${rules.chooseSeconds} 秒` : ''}。發牌、開牌的動畫時間不算`} />
+                                <Row k="延時額度" v={`每人每場 ${rules.timeBankSeconds} 秒：每步的時間用完會自動動用（圈圈變橘色），用完不補`} />
+                                <Row k="逾時" v="能過牌就自動過牌，否則自動棄牌；不會自動跟注或梭哈。連續 2 次逾時改為託管" />
+                            </> : <Row k="行動時間" v="不計時" />}
                             <Row k="託管" v="輪到你時 2 秒後「能過就過，否則棄牌」，隨時可以取消" />
                             <Row k="斷線" v="牌局不會暫停；斷線約 20 秒後由系統替你過牌或棄牌，回來就交還" />
                             <Row k="中途離開" v={`這一手視同棄牌；之後${rules.botTakeover ? '由電腦接手你的位子' : '你的位子改為託管'}，排名列最後`} />

@@ -11,20 +11,20 @@ export type PlayerCount = 3 | 4;
 /** 一場打幾局：四人局 1／4／8／12（預設 8）、三人局 1／3／6／9（預設 6） */
 export const ROUND_CHOICES: Record<PlayerCount, number[]> = { 4: [1, 4, 8, 12], 3: [1, 3, 6, 9] };
 export const DEFAULT_ROUNDS: Record<PlayerCount, number> = { 4: 8, 3: 6 };
-export const TURN_SECONDS_CHOICES = [10, 15, 20, 30];
+export const TURN_SECONDS_CHOICES = [0, 10, 15, 20, 30];
 export const BASE_CHOICES = [1, 5, 10, 50];
 export const BOT_LEVELS = [1, 2, 3];
 const MAX_BASE = 1000;
 
 export const DEFAULT_OPTIONS: SevensOptions = {
     base: 1,
-    turnSeconds: 15,
+    turnSeconds: 0,
     doubling: true,
     over40: false,
     noAceKingFirstCover: false,
     chop: false,
     settle: 'winner',
-    spectators: true,
+    spectators: false,
     botTakeover: true,
     botLevel: 3,
 };
@@ -121,7 +121,7 @@ export const SEVENS_OPTION_DEFS: SevensOptionDef[] = [
     {
         key: 'turn',
         label: '出手時間',
-        choices: TURN_SECONDS_CHOICES.map(n => ({ value: String(n), label: `每手 ${n} 秒` })),
+        choices: TURN_SECONDS_CHOICES.map(n => ({ value: String(n), label: n ? `每手 ${n} 秒` : '不計時' })),
         default: String(DEFAULT_OPTIONS.turnSeconds),
     },
     { key: 'settle', label: '結算方式', choices: [{ value: 'winner', label: '贏家通吃' }, { value: 'diff', label: '互找差額' }], default: 'winner' },
@@ -129,7 +129,7 @@ export const SEVENS_OPTION_DEFS: SevensOptionDef[] = [
     { key: 'over40', label: '超過 40 點加倍', choices: onOff('超過 40 點的輸家 ×2', '不加倍'), default: 'off', visible: isWinnerTakesAll },
     { key: 'firstCover', label: '首張蓋牌', choices: onOff('不得蓋 A、K', '不限制'), default: 'off' },
     { key: 'chop', label: '斬龍', choices: onOff('斬龍模式', '一般'), default: 'off' },
-    { key: 'spectate', label: '觀戰', choices: onOff('允許觀戰', '不允許觀戰'), default: 'on' },
+    { key: 'spectate', label: '觀戰', choices: onOff('允許觀戰', '不允許觀戰'), default: 'off' },
     { key: 'takeover', label: '電腦接手', choices: onOff('斷線或離開時電腦接手', '不接手'), default: 'on' },
     {
         key: 'level',

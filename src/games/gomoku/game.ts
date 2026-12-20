@@ -73,7 +73,7 @@ export const GM_CLOCKS: Record<string, GmClockChoice> = {
     long: { label: '每步 10 秒・備用 20 分', delayMs: 10_000, mainMs: 20 * 60_000, byoMs: 0, incMs: 0 },
     none: { label: '不計時', delayMs: 0, mainMs: 0, byoMs: 0, incMs: 0 },
 };
-export const GM_DEFAULT_CLOCK = 'std';
+export const GM_DEFAULT_CLOCK = 'none';
 
 export const RULE_NAME: Record<Rule, string> = { free: '自由規則', standard: '無禁標準', renju: '連珠' };
 export const OPENING_NAME: Record<Opening, string> = { none: '無開局規則', swap2: 'Swap2', rif: '三手交換＋五手兩打' };

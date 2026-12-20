@@ -30,6 +30,7 @@ interface BigTwoGameProps {
     userId: string;
     /** 不在房間的玩家名單裡（例如中途離開後回來觀戰）：就算牌局裡有他的位子，也只能看 */
     spectating?: boolean;
+    timed: boolean;
     /** 還在房間裡的玩家 */
     presentIds: string[];
     /** 離線太久的玩家（由電腦代打） */
@@ -118,8 +119,8 @@ function LegacyGame({ onBack }: { onBack: () => void }) {
 
 const EMPTY = new Set<string>();
 
-function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, presentIds, awayIds, onLeave, onRestart, onBackToRoom }: BigTwoGameProps) {
-    const { turn, actions } = useBigTwoController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, presentIds, awayIds });
+function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, timed, presentIds, awayIds, onLeave, onRestart, onBackToRoom }: BigTwoGameProps) {
+    const { turn, actions } = useBigTwoController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, timed, presentIds, awayIds });
     const { stageStyle, portrait } = useStageScale();
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
@@ -177,7 +178,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, u
 
     // ---------- 計時 ----------
     const timerFor = (seat: number): SeatTimer | null => {
-        if (!turn || turn.phase !== 'play' || seat !== activeSeat) return null;
+        if (!turn || !turn.limitMs || turn.phase !== 'play' || seat !== activeSeat) return null;
         return { startedAt: turn.startedAt, limitMs: turn.limitMs };
     };
     const myTimer = canAct ? timerFor(mySeat) : null;

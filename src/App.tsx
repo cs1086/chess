@@ -89,9 +89,10 @@ function Match({ session: s }: { session: ReturnType<typeof useFirebase> }) {
     view = <PoolGame {...table} state={s.poolState} remote={s.poolAim} spectators={room.spectators.length}
       presence={s.presence} serverNow={s.serverNow} onLeave={s.leaveRoom} />;
   } else if (room.gameType === 'mahjong' && s.mahjongState) {
-    view = <MahjongGame {...table} state={s.mahjongState} onLeave={s.leaveMahjongMatch} onRestart={s.restartMahjongMatch} />;
+    view = <MahjongGame {...table} timed={room.options?.clock === 'standard'} state={s.mahjongState} awayIds={s.mahjongAwayIds}
+      onLeave={s.leaveMahjongMatch} onRestart={s.restartMahjongMatch} />;
   } else if (room.gameType === 'big_two' && s.bigTwoState) {
-    view = <BigTwoGame {...table} state={s.bigTwoState} awayIds={s.bigTwoAwayIds}
+    view = <BigTwoGame {...table} timed={room.options?.clock === 'standard'} state={s.bigTwoState} awayIds={s.bigTwoAwayIds}
       onLeave={s.leaveBigTwoMatch} onRestart={s.restartBigTwoMatch} />;
   } else if (room.gameType === 'sevens' && s.sevensState) {
     view = <SevensGame {...table} state={s.sevensState} awayIds={s.sevensAwayIds}

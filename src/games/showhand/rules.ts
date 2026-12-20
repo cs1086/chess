@@ -24,10 +24,10 @@ export const DEFAULT_RULES: Omit<ShowHandRules, 'deckSize'> = {
     mode: 'hands',
     totalHands: 20,
     doubleEvery: 10,
-    turnSeconds: 20,
+    turnSeconds: 0,
     chooseSeconds: 10,
     timeBankSeconds: 60,
-    spectators: true,
+    spectators: false,
     botTakeover: true,
     compare: 'kicker',
     suits: 'tw',
@@ -39,7 +39,7 @@ export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 6;
 export const ANTE_CHOICES = [10, 50, 100, 500];
 export const HAND_CHOICES = [10, 20, 30];
-export const TURN_SECONDS_CHOICES = [10, 15, 20, 30];
+export const TURN_SECONDS_CHOICES = [0, 10, 15, 20, 30];
 export const LIMIT_UNIT_CHOICES = [10, 20, 50];
 
 const DECKS: ShowHandDeckOption[] = ['auto', '32', '52'];
@@ -81,6 +81,7 @@ function intIn(v: unknown, fallback: number, min: number, max: number): number {
 export function makeRules(partial: Partial<ShowHandRules> | Record<string, unknown> | undefined, seats: number): ShowHandRules {
     const r = (partial ?? {}) as Record<string, unknown>;
     const d = DEFAULT_RULES;
+    const turnSeconds = intIn(r.turnSeconds, d.turnSeconds, 3, 600);
     const deck = pick(r.deck, DECKS, d.deck);
     return {
         deck,
@@ -97,9 +98,9 @@ export function makeRules(partial: Partial<ShowHandRules> | Record<string, unkno
         mode: pick(r.mode, MODES, d.mode),
         totalHands: intIn(r.totalHands, d.totalHands, 1, 1000),
         doubleEvery: intIn(r.doubleEvery, d.doubleEvery, 1, 1000),
-        turnSeconds: intIn(r.turnSeconds, d.turnSeconds, 3, 600),
-        chooseSeconds: intIn(r.chooseSeconds, d.chooseSeconds, 3, 600),
-        timeBankSeconds: intIn(r.timeBankSeconds, d.timeBankSeconds, 0, 3600),
+        turnSeconds,
+        chooseSeconds: turnSeconds ? intIn(r.chooseSeconds, d.chooseSeconds, 3, 600) : 0,
+        timeBankSeconds: turnSeconds ? intIn(r.timeBankSeconds, d.timeBankSeconds, 0, 3600) : 0,
         spectators: toFlag(r.spectators, d.spectators),
         botTakeover: toFlag(r.botTakeover, d.botTakeover),
         compare: pick(r.compare, COMPARES, d.compare),
@@ -204,11 +205,11 @@ export const SHOW_HAND_OPTIONS: ShowHandOptionDef[] = [
     },
     {
         key: 'turnSeconds',
-        label: '行動秒數',
-        choices: TURN_SECONDS_CHOICES.map(n => ({ value: String(n), label: `${n} 秒` })),
-        default: '20',
+        label: '行動時間',
+        choices: TURN_SECONDS_CHOICES.map(n => ({ value: String(n), label: n ? `${n} 秒` : '不計時' })),
+        default: String(DEFAULT_RULES.turnSeconds),
     },
-    { key: 'spectators', label: '觀戰', choices: [{ value: 'on', label: '允許' }, { value: 'off', label: '禁止' }], default: 'on' },
+    { key: 'spectators', label: '觀戰', choices: [{ value: 'on', label: '允許' }, { value: 'off', label: '禁止' }], default: 'off' },
     { key: 'botTakeover', label: '中途離開', choices: [{ value: 'on', label: '電腦接手' }, { value: 'off', label: '託管（能過就過）' }], default: 'on' },
     {
         key: 'compare',
@@ -264,11 +265,11 @@ export function rulesFromRoom(options: Values | undefined, seats: number): ShowH
         if (o[key] !== undefined) partial[key] = toNumber(o[key], NaN);
     }
     if (o.level !== undefined) partial.botLevel = toNumber(o.level, NaN);
+    if (!TURN_SECONDS_CHOICES.includes(Number(partial.turnSeconds))) delete partial.turnSeconds;
     const rules = makeRules(partial, seats);
     // 只接受選單上有的值，其他一律用預設
     if (!ANTE_CHOICES.includes(rules.ante)) rules.ante = DEFAULT_RULES.ante;
     if (!HAND_CHOICES.includes(rules.totalHands)) rules.totalHands = DEFAULT_RULES.totalHands;
-    if (!TURN_SECONDS_CHOICES.includes(rules.turnSeconds)) rules.turnSeconds = DEFAULT_RULES.turnSeconds;
     if (!LIMIT_UNIT_CHOICES.includes(rules.limitUnits)) rules.limitUnits = DEFAULT_RULES.limitUnits;
     return rules;
 }

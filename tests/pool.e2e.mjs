@@ -112,6 +112,9 @@ async function match() {
     const [a,b,c] = await Promise.all([home(desktop,'rack'),home(phone,'cue'),home(phone,'eye')]);
     const row = p => p.getByRole('article').filter({hasText:'rack'+run});
     await btn(a,'撞球').click();
+    const watch = a.getByRole('dialog').getByLabel('開放觀戰');
+    assert.equal(await watch.isChecked(), false);
+    await watch.check();
     await btn(a.getByRole('dialog'),'建立房間').click();
     await btn(row(b),'加入房間').click();
     await btn(b,'準備').click();

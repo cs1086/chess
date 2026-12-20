@@ -55,7 +55,7 @@ export const XQ_CLOCKS: Record<string, ClockChoice> = {
     '60s': { label: '每步 60 秒', mainMs: 0, byoMs: 60_000, incMs: 0 },
     none: { label: '不計時', mainMs: 0, byoMs: 0, incMs: 0 },
 };
-export const XQ_DEFAULT_CLOCK = '10m30s';
+export const XQ_DEFAULT_CLOCK = 'none';
 
 export function createXiangqi(seats: Seat[], options: Record<string, string>, now: number, series?: Series): XqState {
     const clock = XQ_CLOCKS[options.clock] ?? XQ_CLOCKS[XQ_DEFAULT_CLOCK];

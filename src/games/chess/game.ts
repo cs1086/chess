@@ -52,7 +52,7 @@ export const CH_CLOCKS: Record<string, ChessClock> = {
     '30+20': { label: '慢棋 30+20：每方 30 分鐘，每步加 20 秒', mainMs: 30 * 60_000, incMs: 20_000 },
     none: { label: '不計時', mainMs: 0, incMs: 0 },
 };
-export const CH_DEFAULT_CLOCK = '10+0';
+export const CH_DEFAULT_CLOCK = 'none';
 
 export function createChess(seats: Seat[], options: Record<string, string>, now: number, series?: Series): ChessState {
     const clock = CH_CLOCKS[options.clock] ?? CH_CLOCKS[CH_DEFAULT_CLOCK];

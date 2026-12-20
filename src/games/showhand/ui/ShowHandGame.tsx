@@ -87,7 +87,7 @@ function Seat({ view, index, position, turn, status, mine, choose }: {
     return (
         <Fragment>
             <div className="absolute z-10" data-zone={`seat-${position}`} style={{ left: x - 104, top: y }}>
-                <SeatPanel timer={active ? turn : null} info={{
+                <SeatPanel timer={active && turn?.limitMs ? turn : null} info={{
                     ...p, seat: index, isMe: mine, isTurn: active, isDealer: index === view.dealer, status, winner,
                     allIn: view.gameStatus === 'playing' && isLive(p) && p.chips === 0,
                 }} />
@@ -250,8 +250,8 @@ function Table(props: ShowHandGameProps) {
                         <ShActionBar key={turn?.key} mode={canBet ? 'act' : waiting ? 'wait' : 'none'}
                             legal={legal} quick={canBet ? quickAmounts(view, userId) : []}
                             statusText={message || status} tone={message ? 'bad' : myTurn ? 'warn' : 'info'}
-                            note={me && !me.out ? `本手已下 ${formatChips(me.bet)} · 延時 ${Math.ceil(me.bankMs / 1000)} 秒` : undefined}
-                            timer={turn} busy={busy} onMove={move => send(actions.move(move))}
+                            note={me && !me.out ? `本手已下 ${formatChips(me.bet)}` + (view.rules.turnSeconds ? ` · 延時 ${Math.ceil(me.bankMs / 1000)} 秒` : '') : undefined}
+                            timer={turn?.limitMs ? turn : null} busy={busy} onMove={move => send(actions.move(move))}
                             pre={selected} preOptions={preOptions} onPre={kind => setPre(kind ? { kind, amount: call, hand: handNo, round: street } : null)} />
                     )}
                     {result && resultHand !== handNo && <button className="mj-btn mj-btn-hu h-12 px-8" onClick={() => setResultHand(handNo)}>查看結算</button>}

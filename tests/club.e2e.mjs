@@ -66,6 +66,10 @@ async function solo(i) {
         await p.getByLabel('搜尋房間').clear();
         await btn(p,games[i]).click();
         const modal = p.getByRole('dialog');
+        assert.equal(await modal.getByLabel('開放觀戰').isChecked(), false);
+        const clocks = modal.locator('option:checked').filter({hasText:'不計時'});
+        assert.equal(await clocks.count(), i===4 ? 2 : 1, games[i]);
+        await modal.getByLabel('開放觀戰').check();
         await modal.getByLabel('電腦補位').check();
         if (i===8 || i===1) await shot(p,'create'+i);
         await btn(modal,'建立房間').click();
@@ -75,6 +79,7 @@ async function solo(i) {
         const stage=p.locator(i<6?'.bg-stage':'.mj-stage');
         await stage.waitFor();
         await p.setViewportSize(desktop);
+        assert.equal(await stage.locator('.bg-clock, .ar-countdown, [style*="mj-ring"], [style*="mj-bar"]').count(), 0, games[i]);
         await shot(p,'game'+i);
         await p.setViewportSize(phone);
         await p.reload();
@@ -128,6 +133,8 @@ async function multiplayer() {
     try {
         await btn(a,'五子棋').click();
         const form = a.getByRole('dialog');
+        await form.getByLabel('開放觀戰').check();
+        await form.getByLabel('時間').selectOption('std');
         await form.getByLabel(/房間密碼/).fill('2468');
         await btn(form,'建立房間').click();
         await password(b,false,'1234');
@@ -142,6 +149,7 @@ async function multiplayer() {
         assert.equal(await b.getByText('密碼錯誤').count(),0);
         await btn(a,'開始遊戲').click();
         for (const p of [a,b,c]) await p.locator('.gm-board').waitFor();
+        await a.locator('.bg-clock').first().waitFor();
         assert.equal(await btn(c,'認輸').count(),0);
         const [first,second] = await a.locator('.gm-layer.is-live').count() ? [a,b] : [b,a];
         await first.locator('.gm-layer.is-live').click();
@@ -194,7 +202,7 @@ async function waitingRoom() {
     try {
         await btn(a,'大老二').click();
         const form = a.getByRole('dialog');
-        await form.getByLabel('開放觀戰').uncheck();
+        assert.equal(await form.getByLabel('開放觀戰').isChecked(), false);
         await btn(form,'建立房間').click();
         await btn(row(b),'加入房間').click();
         await btn(b,'準備').click();

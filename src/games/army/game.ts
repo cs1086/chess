@@ -44,17 +44,18 @@ export type ArmyState = BoardState<ArmyPos, ArmyRecord>;
 
 /** 開房時可以選的每步時間 */
 export const ARMY_STEPS: Record<string, { label: string; ms: number }> = Object.fromEntries(
-    STEP_SECONDS.map(sec => [String(sec), { label: `每步 ${sec} 秒`, ms: sec * 1000 }])
+    STEP_SECONDS.map(sec => [String(sec), { label: sec ? `每步 ${sec} 秒` : '走棋不計時', ms: sec * 1000 }])
 );
 export const ARMY_DEFAULT_STEP = String(DEFAULT_STEP_SECONDS);
 
 /** 開房時可以選的佈陣時間 */
 export const ARMY_SETUP_TIMES: Record<string, { label: string; ms: number }> = {
+    '0': { label: '佈陣不計時', ms: 0 },
     '60': { label: '佈陣 60 秒', ms: 60_000 },
     '90': { label: '佈陣 90 秒', ms: SETUP_MS },
     '120': { label: '佈陣 120 秒', ms: 120_000 },
 };
-export const ARMY_DEFAULT_SETUP = '90';
+export const ARMY_DEFAULT_SETUP = '0';
 
 const UNTIMED = { mainMs: 0, byoMs: 0, incMs: 0 };
 
@@ -75,7 +76,7 @@ export function createArmy(seats: Seat[], options: Record<string, string>, now: 
             rules: rulesFromOptions(options),
             setups,
             ready: bots,
-            setupEndsAt: now + setupMs,
+            setupEndsAt: setupMs ? now + setupMs : 0,
             board: '',
             quiet: 0,
             timeouts: [0, 0],

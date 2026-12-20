@@ -31,8 +31,10 @@ interface MahjongGameProps {
     userId: string;
     /** 不在房間的玩家名單裡（例如中途離開後回來觀戰）：就算牌局裡有他的位子，也只能看 */
     spectating?: boolean;
+    timed: boolean;
     /** 還在房間裡的玩家 */
     presentIds: string[];
+    awayIds: string[];
     onLeave: () => void;
     onRestart: () => void;
     onBackToRoom: () => void;
@@ -88,8 +90,8 @@ const EVENT_STYLE: Partial<Record<MahjongEvent['type'], { text: string; tone: Ca
     auto: { text: '託管', tone: 'gray', size: 'small', sound: 'select' },
 };
 
-export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, presentIds, onLeave, onRestart, onBackToRoom }) => {
-    const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, presentIds });
+export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, timed, presentIds, awayIds, onLeave, onRestart, onBackToRoom }) => {
+    const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, timed, presentIds, awayIds });
     const { stageStyle, portrait } = useStageScale();
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
@@ -134,10 +136,12 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
     const chiOptions = useMemo(() => (myClaim?.canChi && me ? getChiOptions(state, me.id) : []), [myClaim, me, state]);
 
     const timerFor = (seat: number): SeatTimer | null => {
-        if (!turn || !playing || turn.phase === 'draw' || seat !== activeSeat) return null;
+        if (!turn || !turn.limitMs || !playing || turn.phase === 'draw' || seat !== activeSeat) return null;
         return { startedAt: turn.startedAt, limitMs: turn.limitMs };
     };
-    const myTimer = me && activeSeat === mySeat && !me.auto ? timerFor(mySeat) : null;
+    const myTurnKey = turn && me && turn.actorId === me.id && turn.phase !== 'draw' && !me.auto ? turn.key : null;
+    const myTurn = myTurnKey !== null;
+    const myTimer = myTurn ? timerFor(mySeat) : null;
 
     // ---------- 喊牌、音效 ----------
     // 喊牌直接由牌局事件算出來：每個事件掛載時播一次 CSS 動畫，播完就停在透明
@@ -179,7 +183,6 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
     }, [state.events, state.eventSeq, myId]);
 
     // 輪到我、摸到牌
-    const myTurnKey = turn && me && turn.actorId === me.id && turn.phase !== 'draw' && !me.auto ? turn.key : null;
     useEffect(() => {
         if (myTurnKey) playSound('turn');
     }, [myTurnKey]);
@@ -242,7 +245,7 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
 
                 {/* 中央 */}
                 <div data-zone="center" aria-live="polite" className="absolute" style={{ left: 550, top: 240 }}>
-                    <CenterConsole state={state} seatPos={seatPos} activeSeat={activeSeat} myTimer={myTimer} handKey={handKey} />
+                    <CenterConsole state={state} seatPos={seatPos} activeSeat={activeSeat} myTurn={myTurn} myTimer={myTimer} handKey={handKey} />
                 </div>
 
                 {/* 別家：手牌、副露 */}

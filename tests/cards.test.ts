@@ -20,6 +20,25 @@ function persisted(state: unknown) {
     }));
 }
 
+test('四款牌桌預設不計時，可選擇原有時限', () => {
+    for (const game of ['big_two', 'mahjong'] as const) {
+        assert.equal(resolveOptions(game, undefined).clock, 'none');
+        assert.equal(resolveOptions(game, { clock: 'standard' }).clock, 'standard');
+    }
+    for (const timed of [false, true]) {
+        const seven = sv.optionsFromRoom(resolveOptions('sevens', timed ? { turn: '15' } : undefined), 4);
+        assert.equal(seven.spectators, false);
+        assert.equal(sv.turnLimitMs(sv.createSevensGame(seats(4), seven)), timed ? 15_000 : 0);
+        const rules = sh.rulesFromRoom(resolveOptions('show_hand', timed ? { turnSeconds: '20' } : undefined), 4);
+        assert.equal(rules.spectators, false);
+        const state = sh.normalizeShowHandState(persisted(sh.createShowHandGame(seats(4), rules)));
+        assert.equal(sh.turnInfo(state).limitMs, timed ? 20_000 : 0);
+        assert.equal(sh.turnInfo(state).bankMs, timed ? 60_000 : 0);
+        const choosing = sh.createShowHandGame(seats(4), { ...rules, chooseUp: true });
+        assert.equal(sh.turnInfo(choosing).limitMs, timed ? 10_000 : 0);
+    }
+});
+
 test('牌桌重連 · 不同裝置依同一伺服器時間倒數，託管不重設時限', () => {
     const timestamp = 500_000;
     for (const normalize of [mj.normalizeMahjongState, bt.normalizeBigTwoState, sh.normalizeShowHandState, sv.normalizeSevensState]) {

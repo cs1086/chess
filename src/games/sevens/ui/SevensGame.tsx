@@ -190,7 +190,7 @@ function SevensTable({ state, gameId, roomId, hostId, connected, serverOffset, u
 
     // ---------- 計時 ----------
     const timerFor = (seat: number): SeatTimer | null => {
-        if (!turn || turn.phase !== 'play' || seat !== activeSeat) return null;
+        if (!turn || !turn.limitMs || turn.phase !== 'play' || seat !== activeSeat) return null;
         return { startedAt: turn.startedAt, limitMs: turn.limitMs };
     };
     const myTimer = canAct ? timerFor(mySeat) : null;
