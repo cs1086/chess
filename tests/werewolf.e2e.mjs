@@ -1,13 +1,18 @@
 // Run against Vite with VITE_DB_EMULATOR_PORT set. Never enter an ID on a live site.
 // 狼人殺：電腦補位開局、預設不計時與不開放觀戰、手機版面、觀戰的上帝視角、
-// 兩位真人和電腦打完整局（夜晚行動、上警、發言、投票、遺言）、再來一局、中途離開由電腦接手。
+// 兩位真人和電腦打完整局（夜晚行動、上警、發言、投票、遺言）、再來一局、中途離開由電腦接手、
+// 語音（按住說話：只有輪到發言的人送得出聲音、其他人收得到；關掉再開、重新載入後重新連線）。
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 
 const output = 'tests/.build/screens';
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+// 假的麥克風和自動允許權限；本機測試用真實的區域網路位址連線（不用 mDNS）
+const browser = await chromium.launch({
+    channel: 'chrome', headless: true,
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
+});
 const url = 'http://127.0.0.1:5390/chess/';
 const stamp = Date.now().toString(36);
 const desktop = { width: 1280, height: 800 };
@@ -267,8 +272,134 @@ async function together() {
     } finally { await Promise.all([a, b, c].map(p => p.close())); }
 }
 
+/** 語音連線狀態：每個人都連上 expected 個人 */
+const linked = (p, expected) => p.waitForFunction(n => {
+    const b = document.querySelector('.ww-voice');
+    return b?.dataset.voiceExpected === String(n) && b?.dataset.voiceConnected === String(n);
+}, expected, { timeout: 25000 });
+/** 從 who 收到的聲音（位元組）、是否靜音、是否播放中 */
+const heardFrom = (p, who) => p.evaluate(async id => {
+    const all = await window.__wwVoice?.stats();
+    return all?.find(x => x.id === id) ?? null;
+}, who);
+
+/** 按住說話 1.5 秒：其他人收得到聲音、看到「說話中」，放開後就停止；不是發言的人沒有按鈕 */
+async function talkCheck(speaker, speakerId, listeners) {
+    for (const l of listeners) assert.equal(await l.page.locator('.ww-talk').count(), 0, '不是輪到發言的人不能說話');
+    const before = await Promise.all(listeners.map(l => heardFrom(l.page, speakerId)));
+    const talk = speaker.locator('.ww-talk');
+    await shot(speaker, 'voice-ready');
+    const box = await talk.boundingBox();
+    await speaker.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await speaker.mouse.down();
+    await speaker.getByRole('button', { name: /說話中，放開結束/ }).waitFor();
+    for (const l of listeners) await l.page.locator('.ww-seat .t-talk').waitFor();
+    await sleep(1500);
+    await shot(listeners[0].page, 'voice-listen');
+    await shot(speaker, 'voice-talk');
+    const during = await Promise.all(listeners.map(l => heardFrom(l.page, speakerId)));
+    await speaker.mouse.up();
+    await speaker.getByRole('button', { name: '按住說話' }).waitFor();
+    for (const [i, l] of listeners.entries()) {
+        assert.ok(during[i] && before[i], `${l.name} 和發言的人有連線`);
+        assert.ok(during[i].bytes - before[i].bytes > 2000, `${l.name} 收到聲音：${before[i].bytes} → ${during[i].bytes}`);
+        assert.equal(during[i].muted, false, `${l.name} 沒有把發言的人靜音`);
+        assert.equal(during[i].paused, false, `${l.name} 正在播放`);
+        await l.page.locator('.ww-seat .t-talk').waitFor({ state: 'detached' });
+    }
+    // 放開之後不再送出聲音
+    await sleep(600);
+    const quiet = await heardFrom(listeners[0].page, speakerId);
+    await sleep(1000);
+    const later = await heardFrom(listeners[0].page, speakerId);
+    assert.ok(later.bytes - quiet.bytes < 1500, `放開後停止送出：${quiet.bytes} → ${later.bytes}`);
+}
+
+async function voice() {
+    const ids = { host: 'vchost' + stamp, guest: 'vcguest' + stamp, watch: 'vcwatch' + stamp };
+    const [a, b, c] = await Promise.all([player('vchost'), player('vcguest', phone), player('vcwatch')]);
+    const row = p => p.getByRole('article').filter({ hasText: ids.host });
+    try {
+        await btn(a, '狼人殺').click();
+        const form = a.getByRole('dialog');
+        await form.getByLabel('人數').selectOption('6');
+        await form.getByLabel('警長').selectOption('off');
+        await form.getByLabel('開放觀戰').check();
+        await form.getByLabel('電腦補位').check();
+        await btn(form, '建立房間').click();
+        await btn(row(b), '加入房間').click();
+        await btn(b, '準備').click();
+        await btn(a, '開始遊戲').click();
+        for (const p of [a, b]) await p.locator('.ww-root').waitFor();
+        await row(c).getByRole('button', { name: /觀戰/ }).click();
+        await c.locator('.ww-root').waitFor();
+        for (const p of [a, b]) await closeRoleCard(p);
+        // 玩家和每個人連線；觀戰者只和兩位玩家連線
+        for (const p of [a, b, c]) await linked(p, 2);
+        // 觀戰者關掉語音再打開、玩家重新載入：都會重新連上
+        await c.getByRole('button', { name: /語音開啟中/ }).click();
+        await c.getByRole('button', { name: '語音已關閉，點一下開啟' }).waitFor();
+        await linked(a, 1);
+        await c.getByRole('button', { name: '語音已關閉，點一下開啟' }).click();
+        await b.reload();
+        await b.locator('.ww-root').waitFor();
+        await closeRoleCard(b);
+        for (const p of [a, b, c]) await linked(p, 2);
+        console.log('語音：三人連線、關閉再開啟、重新載入後重新連線成功');
+
+        const pages = [{ page: a, name: 'host', id: ids.host }, { page: b, name: 'guest', id: ids.guest }];
+        const said = pages.map(() => []);
+        const snapped = pages.map(() => new Set(['night', 'vote', 'witch', 'signup', 'speech', 'order', 'words']));
+        const checked = new Set();
+        const started = Date.now();
+        while (checked.size < 2 && Date.now() - started < 5 * 60_000) {
+            for (const [i, who] of pages.entries()) {
+                if (await who.page.getByRole('dialog', { name: '遊戲結束' }).isVisible()) continue;
+                if (!checked.has(who.name) && await who.page.locator('.ww-talk').count()) {
+                    const others = [...pages.filter(x => x !== who), { page: c, name: 'watch', id: ids.watch }];
+                    await talkCheck(who.page, who.id, others);
+                    // 發言的時候，其他沒在發言的人的聲音是靜音的
+                    const other = pages.find(x => x !== who);
+                    const fromOther = await heardFrom(c, other.id);
+                    assert.equal(fromOther?.muted, true, '沒輪到的人的聲音不會播放');
+                    checked.add(who.name);
+                    console.log(`語音：${who.name} 按住說話，其他兩人收到聲音`);
+                }
+                await act(who.page, who.name, said[i], snapped[i]);
+            }
+            const over = await a.getByRole('dialog', { name: '遊戲結束' }).isVisible();
+            if (over) break;
+            await sleep(250);
+        }
+        assert.ok(checked.size >= 1, '至少一位真人輪到發言並用語音說話');
+        await btn(c, '離開').click();
+        await btn(c.getByRole('alertdialog'), '離開').click();
+        const result = a.getByRole('dialog', { name: '遊戲結束' });
+        if (await result.isVisible()) {
+            await btn(result, '回到房間').click();
+        } else {
+            await btn(b, '離開').click();
+            await btn(b.getByRole('alertdialog'), '離開').click();
+            await btn(b, '建立房間').waitFor();
+            await btn(a, '離開').click();
+            await btn(a.getByRole('alertdialog'), '離開').click();
+        }
+        await btn(a, '離開房間').click();
+        console.log(`狼人殺語音：${[...checked].join('、')} 用按住說話發言成功`);
+    } catch (e) {
+        for (const [i, p] of [a, b, c].entries()) {
+            await shot(p, 'err-voice' + i);
+            console.error((await p.locator('body').innerText()).slice(0, 500));
+        }
+        throw e;
+    } finally { await Promise.all([a, b, c].map(p => p.close())); }
+}
+
 try {
-    await solo();
-    await together();
+    if (!process.env.VOICE_ONLY) {
+        await solo();
+        await together();
+    }
+    await voice();
     assert.deepEqual(errors, []);
 } finally { await browser.close(); }

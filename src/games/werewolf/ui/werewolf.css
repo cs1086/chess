@@ -15,6 +15,14 @@
     .ww-tools {gap:8px}
     .ww-tools .btn {min-height:40px;padding:6px 12px;font-size:14px}
     .ww-tools .icon-btn {width:40px;padding:0}
+    /* 語音開關：右上角的數字是已連上的人數 */
+    .ww-voice {position:relative}
+    .ww-voice.is-on {color:#a6f2d4;border-color:#6cd5a566}
+    .ww-voice-count {
+        position:absolute;top:-7px;right:-9px;min-width:22px;padding:1px 4px;border-radius:999px;font-size:10px;line-height:14px;
+        font-weight:800;background:#1f7a5c;color:#eafff6;border:1px solid #0b2a23;font-variant-numeric:tabular-nums;pointer-events:none;
+    }
+    .ww-voice-count.is-partial {background:#8a6a24;color:#fff4d6}
     .ww-title {display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
     .ww-title b {display:flex;align-items:center;gap:7px;font:800 19px/1.3 var(--title);color:var(--gold);letter-spacing:.06em}
     .ww-title span {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
@@ -50,6 +58,7 @@
     .ww-seat.is-selected {border-color:var(--gold);box-shadow:0 0 0 2px #e6c48966,0 0 20px #e6c48933}
     .ww-seat.is-speaking {border-color:#6cd5a5;box-shadow:0 0 0 2px #6cd5a555,0 0 18px #6cd5a52a}
     .ww-seat.is-mate {border-color:#ff8f8666}
+    .ww-seat.is-talking {border-color:#7ef0c0;animation:ww-talk 1.1s ease-in-out infinite}
     .ww-seat.is-dead {opacity:.58;filter:grayscale(.8)}
     .ww-seat.is-dead .ww-who b {text-decoration:line-through;text-decoration-color:#fff6}
     .ww-no {
@@ -61,6 +70,7 @@
     .ww-who b {font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .ww-tags {display:flex;flex-wrap:wrap;gap:4px}
     .ww-tags i {font-style:normal;font-size:11.5px;line-height:1;padding:3px 7px;border-radius:999px;background:#ffffff14;color:#d8e6df;white-space:nowrap}
+    .ww-tags .t-talk {display:inline-flex;align-items:center;gap:3px;background:#1f7a5c;color:#eafff6}
     .ww-tags .t-sheriff {background:#e6c48933;color:var(--gold)}
     .ww-tags .t-kill {background:#e0605a38;color:#ffb8b0}
     .ww-tags .t-gold {background:#5fd1a530;color:#a6f2d4}
@@ -119,6 +129,14 @@
     .ww-death label {display:flex;flex-direction:column;gap:2px;min-width:190px;flex:1}
     .ww-death select {min-height:42px;margin-top:4px}
     .ww-danger {background:#8f2a2a;border-color:#c4504a;color:#fff}
+    .ww-buttons .ww-msg {flex-basis:100%;margin-top:0}
+    /* 按住說話：手機長按不要跳出選單、不要選取文字或捲動 */
+    .ww-talk {
+        min-width:150px;background:linear-gradient(105deg,#17775a,#2a9d78);border-color:#55c79f;color:#f2fff9;
+        touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+    }
+    .ww-talk.is-live {background:linear-gradient(105deg,#b23a35,#e0605a);border-color:#ff9d95;animation:ww-talk 1.1s ease-in-out infinite}
+    .ww-voice-resume {margin-top:10px}
 
     .ww-compose {display:flex;flex-direction:column;gap:8px;flex:none}
     .ww-compose form {gap:8px}
@@ -132,6 +150,11 @@
 
     .ww-show-result {position:fixed;right:18px;bottom:18px;z-index:5}
     .ww-legacy {padding:24px;display:flex;flex-direction:column;gap:14px;align-items:center}
+}
+
+@keyframes ww-talk {
+    0%, 100% {box-shadow:0 0 0 0 #6cd5a500}
+    50% {box-shadow:0 0 0 4px #6cd5a54d}
 }
 
 /* 發身分、結果、規則（對話框在 .club 裡） */
@@ -163,13 +186,6 @@
     .ww-danger {background:#8f2a2a;border-color:#c4504a;color:#fff}
 }
 
-@media (max-width: 520px) {
-    .club .ww-result {
-        th, td {padding:6px 4px;font-size:13px}
-        .ww-result-head b {font-size:24px}
-    }
-}
-
 @media (max-width: 860px) {
     .ww-root {
         /* 第一列：工具和身分；第二列：階段（置中）和倒數（靠右） */
@@ -198,5 +214,16 @@
         .ww-panel {padding:10px 12px}
         .ww-hint {font-size:13.5px}
         .ww-buttons .btn {min-height:40px;padding:6px 12px;font-size:14px}
+        .ww-talk {flex:1 1 100%;min-height:48px}
+    }
+}
+
+@media (max-width: 520px) {
+    /* 窄螢幕：離開、規則只留圖示（文字留給螢幕報讀） */
+    .ww-root .ww-tools .btn {width:36px;padding:0}
+    .ww-root .ww-tools .ww-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    .club .ww-result {
+        th, td {padding:6px 4px;font-size:13px}
+        .ww-result-head b {font-size:24px}
     }
 }

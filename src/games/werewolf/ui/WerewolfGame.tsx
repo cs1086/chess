@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, DoorOpen, Eye, EyeOff, Moon, Send, Sun, Volume2, VolumeX } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BookOpen, DoorOpen, Eye, EyeOff, HeadphoneOff, Headphones, Mic, Moon, Send, Sun, Volume2, VolumeX } from 'lucide-react';
 import { isMuted, setMuted, unlockAudio } from '../../../utils/gameAudio';
 import {
     DEATH_TEXT, ROLE_NAME, canExplode, canSpeak, castVote, chatChannel, checkMarks, chooseOrder, claimCheck, currentSpeaker, endSpeech,
@@ -11,6 +11,8 @@ import { CHAT_MAX, sendWerewolfChat } from './commit';
 import { useWerewolfController, type WwTurnView } from './useWerewolfController';
 import { Confirm, RoleCard, WwResult, WwRules } from './WwModals';
 import { playWwSound } from './sound';
+import { useWerewolfVoice } from './useWerewolfVoice';
+import type { VoiceMesh, VoiceStatus } from './voice';
 import './werewolf.css';
 
 interface WerewolfGameProps {
@@ -82,6 +84,27 @@ function Table(props: WerewolfGameProps) {
     const [resultHidden, setResultHidden] = useState(false);
     const [muted, setMute] = useState(isMuted);
 
+    // 語音：輪到發言（或遺言）的人按住說話；每個人只聽得到現在可以發言的人
+    const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem('ww_voice') !== 'off');
+    const voiceUser = viewer ?? (seatedMe ? undefined : userId);
+    const { mesh: voice, status: voiceStatus } = useWerewolfVoice(gameId, voiceUser, !!viewer, voiceOn && connected && s.phase !== 'ended');
+    const audibleKey = s.players.filter(p => canSpeak(s, p.id)).map(p => p.id).join('|');
+    useEffect(() => { voice?.setAudible(audibleKey ? audibleKey.split('|') : []); }, [voice, audibleKey]);
+    const canTalk = !!me && !!voice && canSpeak(s, me.id);
+    useEffect(() => { if (!canTalk) voice?.releaseMic(); }, [canTalk, voice]);
+    useEffect(() => {
+        if (!voice) return;
+        // 切到別的 App 或分頁：放開按鈕
+        const hidden = () => { if (document.hidden) voice.hush(); };
+        document.addEventListener('visibilitychange', hidden);
+        return () => document.removeEventListener('visibilitychange', hidden);
+    }, [voice]);
+    const talking = voiceStatus.talking.filter(id => canSpeak(s, id));
+    const toggleVoice = () => {
+        localStorage.setItem('ww_voice', voiceOn ? 'off' : 'on');
+        setVoiceOn(!voiceOn);
+    };
+
     const send = (task: Promise<WwState | null>, after?: () => void) => {
         setBusy(true);
         setMessage('');
@@ -121,17 +144,29 @@ function Table(props: WerewolfGameProps) {
     const seat = (p: WwPlayer) => (
         <Seat key={p.id} s={s} p={p} viewer={viewer} kind={kind} turn={turn} marks={marks} claimant={claimants.includes(p.id)}
             present={presentIds.includes(p.id)} away={awayIds.includes(p.id)} selectable={selectable.includes(p.id)} selected={picked === p.id}
-            onPick={() => setPick(picked === p.id ? '' : p.id)} />
+            talking={talking.includes(p.id)} onPick={() => setPick(picked === p.id ? '' : p.id)} />
     );
 
     return (
-        <div className={`club ww-root ${night ? 'is-night' : 'is-day'}`} onPointerDown={unlockAudio} data-phase={s.phase}>
+        <div className={`club ww-root ${night ? 'is-night' : 'is-day'}`} data-phase={s.phase}
+            onPointerDown={() => { unlockAudio(); if (voiceStatus.blocked) voice?.resume(); }}>
             <header className="ww-top">
                 <div className="row ww-tools">
-                    <button className="btn" onClick={() => (ended ? exit() : setModal('exit'))}><DoorOpen size={17} />離開</button>
-                    <button className="btn" onClick={() => setModal('rules')}><BookOpen size={17} />規則</button>
+                    <button className="btn" onClick={() => (ended ? exit() : setModal('exit'))}><DoorOpen size={17} /><span className="ww-label">離開</span></button>
+                    <button className="btn" onClick={() => setModal('rules')}><BookOpen size={17} /><span className="ww-label">規則</span></button>
                     <button className="btn icon-btn" aria-label={muted ? '開啟音效' : '關閉音效'} aria-pressed={!muted}
                         onClick={() => { setMuted(!muted); setMute(!muted); }}>{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
+                    <button className={`btn icon-btn ww-voice${voiceOn ? ' is-on' : ''}`} aria-pressed={voiceOn} onClick={toggleVoice}
+                        data-voice-connected={voiceStatus.connected} data-voice-expected={voiceStatus.expected}
+                        aria-label={voiceOn ? `語音開啟中（已連線 ${voiceStatus.connected}/${voiceStatus.expected} 人），點一下關閉` : '語音已關閉，點一下開啟'}
+                        title={voiceOn ? `語音：已連線 ${voiceStatus.connected}/${voiceStatus.expected} 人` : '語音已關閉'}>
+                        {voiceOn ? <Headphones size={18} /> : <HeadphoneOff size={18} />}
+                        {voiceOn && voiceStatus.expected > 0 && (
+                            <small className={`ww-voice-count${voiceStatus.connected < voiceStatus.expected ? ' is-partial' : ''}`} aria-hidden>
+                                {voiceStatus.connected}/{voiceStatus.expected}
+                            </small>
+                        )}
+                    </button>
                 </div>
                 <div className="ww-title" aria-live="polite">
                     <b>{night ? <Moon size={17} /> : <Sun size={17} />}{phaseTitle(s)}</b>
@@ -154,8 +189,12 @@ function Table(props: WerewolfGameProps) {
                     <Timeline s={s} items={items} viewer={viewer} />
                     <div className="ww-panel panel" data-zone="actions" aria-live="polite">
                         <Panel s={s} me={me} kind={kind} turn={turn} picked={picked} busy={busy} send={send} act={act}
-                            onExplode={() => setModal('explode')} />
+                            talk={canTalk && voice ? <TalkButton mesh={voice} status={voiceStatus} /> : null} onExplode={() => setModal('explode')} />
                         {message && <p className="ww-msg" role="alert">{message}</p>}
+                        {voiceStatus.blocked && (
+                            <button className="btn ww-voice-resume" onClick={() => voice?.resume()}><Volume2 size={17} />瀏覽器暫停了語音，點這裡收聽</button>
+                        )}
+                        {voiceStatus.failed > 0 && <p className="ww-sub">有 {voiceStatus.failed} 人的語音連不上（可能是網路限制），可以改用打字。</p>}
                     </div>
                     <Composer s={s} gameId={gameId} from={viewer ?? (seatedMe ? '' : userId)} me={me} busy={busy} act={act} send={send} />
                 </section>
@@ -196,9 +235,9 @@ function selectableFor(s: WwState, me: WwPlayer | undefined, turn: WwTurnView | 
     return [];
 }
 
-function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, selectable, selected, onPick }: {
+function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, selectable, selected, talking, onPick }: {
     s: WwState; p: WwPlayer; viewer?: string; kind: WwViewer; turn: WwTurnView | null; marks: Map<string, boolean>; claimant: boolean;
-    present: boolean; away: boolean; selectable: boolean; selected: boolean; onPick: () => void;
+    present: boolean; away: boolean; selectable: boolean; selected: boolean; talking: boolean; onPick: () => void;
 }) {
     const role = knownRole(s, viewer, p);
     const mine = p.id === viewer;
@@ -212,7 +251,8 @@ function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, select
     const election = s.phase.startsWith('sheriff_');
     const cause = !p.alive ? (kind === 'god' || ['vote', 'shot', 'explode'].includes(p.deathCause) ? DEATH_TEXT[p.deathCause] : '夜晚出局') : '';
     const status = isAiSeat(p) ? (p.botControl ? '電腦接手' : '電腦') : !present ? '已離開' : away ? '離線' : '';
-    const cls = ['ww-seat', p.alive ? '' : 'is-dead', mine ? 'is-me' : '', speaking ? 'is-speaking' : '', selectable ? 'is-selectable' : '',
+    const cls = ['ww-seat', p.alive ? '' : 'is-dead', mine ? 'is-me' : '', speaking ? 'is-speaking' : '', talking ? 'is-talking' : '',
+        selectable ? 'is-selectable' : '',
         selected ? 'is-selected' : '', role === 'wolf' && !mine && kind === 'wolf' ? 'is-mate' : ''].filter(Boolean).join(' ');
     return (
         <button type="button" className={cls} disabled={!selectable} onClick={onPick} data-seat={p.seat}
@@ -221,6 +261,7 @@ function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, select
             <span className="ww-who">
                 <b>{p.name}{mine && '（你）'}</b>
                 <span className="ww-tags">
+                    {talking && <i className="t-talk"><Mic size={11} />說話中</i>}
                     {s.sheriff === p.id && <i className="t-sheriff">警長</i>}
                     {role && <i className={`t-role role-${role}`}>{ROLE_NAME[role]}{p.role === 'idiot' && p.revealed ? '（翻牌）' : ''}</i>}
                     {check !== undefined && <i className={check ? 't-kill' : 't-gold'}>{check ? '查殺' : '金水'}</i>}
@@ -281,9 +322,9 @@ function Bubble({ s, from, text, channel, mine }: { s: WwState; from: string; te
 type Act = (action: (s: WwState, me: string) => WwState | null, strict?: boolean) => Promise<WwState | null>;
 
 /** 依現在的階段和自己的身分，顯示要做的事 */
-function Panel({ s, me, kind, turn, picked, busy, send, act, onExplode }: {
+function Panel({ s, me, kind, turn, picked, busy, send, act, talk, onExplode }: {
     s: WwState; me?: WwPlayer; kind: WwViewer; turn: WwTurnView | null; picked: string; busy: boolean;
-    send: (task: Promise<WwState | null>, after?: () => void) => void; act: Act; onExplode: () => void;
+    send: (task: Promise<WwState | null>, after?: () => void) => void; act: Act; talk: ReactNode; onExplode: () => void;
 }) {
     const mine = !!me && !!turn?.actors.includes(me.id);
     const label = (id: string) => seatLabel(s, id);
@@ -294,7 +335,7 @@ function Panel({ s, me, kind, turn, picked, busy, send, act, onExplode }: {
     if (!me) return hint(kind === 'god' ? '你正在觀戰（上帝視角），看得到所有人的身分和夜晚行動。' : '觀戰中');
     if (!me.alive) {
         const task = s.phase === 'death' ? s.deaths[0] : undefined;
-        if (task?.id === me.id && mine) return <DeathPanel s={s} me={me} busy={busy} send={send} act={act} />;
+        if (task?.id === me.id && mine) return <DeathPanel s={s} me={me} busy={busy} send={send} act={act} talk={talk} />;
         return hint(`你已出局（${me.deathCause ? DEATH_TEXT[me.deathCause] : ''}）。現在是上帝視角，可以在亡者頻道聊天。`);
     }
     if (s.phase === 'intro') return hint(`你是 ${me.seat} 號，身分是「${ROLE_NAME[me.role]}」。馬上就要天黑了。`);
@@ -385,8 +426,11 @@ function Panel({ s, me, kind, turn, picked, busy, send, act, onExplode }: {
         const canQuit = election && me.candidate;
         return (
             <div className="ww-act">
-                <p className="ww-hint">{speaking ? `輪到你${speechLabel(s)}：可以在下方打字（也可以用語音），說完按「結束發言」。` : statusText(s)}</p>
+                <p className="ww-hint">{!speaking ? statusText(s)
+                    : talk ? `輪到你${speechLabel(s)}：按住「按住說話」用語音，或在下方打字，說完按「結束發言」。`
+                        : `輪到你${speechLabel(s)}：可以在下方打字，說完按「結束發言」。`}</p>
                 <div className="row ww-buttons">
+                    {speaking && talk}
                     {speaking && <button className="btn gold" disabled={busy} onClick={() => send(act((st, id) => endSpeech(st, id)))}>結束發言</button>}
                     {canQuit && <button className="btn" disabled={busy} onClick={() => send(act((st, id) => withdraw(st, id), false))}>退水</button>}
                     {explodeBtn}
@@ -435,8 +479,8 @@ function Panel({ s, me, kind, turn, picked, busy, send, act, onExplode }: {
 }
 
 /** 自己出局時：獵人開槍、警長移交警徽、發表遺言 */
-function DeathPanel({ s, me, busy, send, act }: {
-    s: WwState; me: WwPlayer; busy: boolean; send: (task: Promise<WwState | null>) => void; act: Act;
+function DeathPanel({ s, me, busy, send, act, talk }: {
+    s: WwState; me: WwPlayer; busy: boolean; send: (task: Promise<WwState | null>) => void; act: Act; talk: ReactNode;
 }) {
     const task = s.deaths[0];
     const [shoot, setShoot] = useState('');
@@ -444,7 +488,9 @@ function DeathPanel({ s, me, busy, send, act }: {
     const living = s.players.filter(p => p.alive && p.id !== me.id);
     return (
         <div className="ww-act">
-            <p className="ww-hint">你出局了（{DEATH_TEXT[me.deathCause] ?? ''}）。{task.words ? '請發表遺言（可以在下方打字）。' : '這次沒有遺言。'}</p>
+            <p className="ww-hint">你出局了（{DEATH_TEXT[me.deathCause] ?? ''}）。
+                {!task.words ? '這次沒有遺言。' : talk ? '請發表遺言：按住「按住說話」用語音，或在下方打字。' : '請發表遺言（可以在下方打字）。'}</p>
+            {task.words && talk && <div className="row ww-buttons">{talk}</div>}
             <div className="row ww-buttons ww-death">
                 {task.shoot && (
                     <label>你是獵人，可以開槍
@@ -466,6 +512,44 @@ function DeathPanel({ s, me, busy, send, act }: {
                     {task.words ? '結束遺言' : '完成'}</button>
             </div>
         </div>
+    );
+}
+
+/** 按住說話：按下才接上麥克風，放開就停止；第一次會詢問麥克風權限 */
+function TalkButton({ mesh, status }: { mesh: VoiceMesh; status: VoiceStatus }) {
+    const holding = useRef(false);
+    const [held, setHeld] = useState(false);
+    const down = () => {
+        if (holding.current) return;
+        holding.current = true;
+        setHeld(true);
+        void mesh.talk();
+    };
+    const up = () => {
+        if (!holding.current) return;
+        holding.current = false;
+        setHeld(false);
+        mesh.hush();
+    };
+    const live = held && status.mic === 'on';
+    return (
+        <>
+            <button type="button" className={`btn ww-talk${live ? ' is-live' : ''}`} aria-pressed={held}
+                onPointerDown={e => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    down();
+                }}
+                onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onBlur={up}
+                onKeyDown={e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); down(); } }}
+                onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); up(); } }}
+                onContextMenu={e => e.preventDefault()}>
+                <Mic size={18} />{status.mic === 'asking' ? '等待麥克風權限…' : live ? '說話中，放開結束' : '按住說話'}
+            </button>
+            {status.mic === 'denied' && <p className="ww-msg" role="alert">沒有麥克風權限：請在瀏覽器的網站設定允許麥克風，或改用打字。</p>}
+            {status.mic === 'error' && <p className="ww-msg" role="alert">找不到可以用的麥克風，請改用打字。</p>}
+        </>
     );
 }
 

@@ -387,6 +387,33 @@ export const useFirebase = (initialUserId: string | null) => {
     useEffect(() => {
         if (!currentGameId) return;
         const id = currentGameId;
+        // 狼人殺分開監聽牌局和聊天：語音連線的訊號（games/{id}/voice）寫在同一局底下，不需要因此重畫牌桌
+        if (gameType === 'werewolf') {
+            let state: WwState | null | undefined;
+            let chat: WwChat[] = [];
+            const publish = () => {
+                if (state !== undefined) setSnapshot(state ? { id, werewolf: { state, chat } } : { id, missing: true });
+            };
+            const failed = (error: Error) => {
+                console.error('讀取牌局失敗', error);
+                setReadError('無法讀取對局，請重新連線或確認資料庫權限');
+            };
+            const offState = onValue(ref(db, `games/${id}/state`), snapshot => {
+                try {
+                    state = snapshot.exists() ? normalizeWerewolfState(snapshot.val()) : null;
+                } catch (error) {
+                    console.error('牌局資料格式錯誤', error);
+                    setSnapshot({ id, legacy: true });
+                    return;
+                }
+                publish();
+            }, failed);
+            const offChat = onValue(ref(db, `games/${id}/chat`), snapshot => {
+                chat = normalizeWerewolfChat(snapshot.val());
+                publish();
+            }, failed);
+            return () => { offState(); offChat(); };
+        }
         return onValue(ref(db, `games/${id}`), snapshot => {
             const data = snapshot.val();
             if (!data) { setSnapshot({ id, missing: true }); return; }
@@ -404,9 +431,6 @@ export const useFirebase = (initialUserId: string | null) => {
                     });
                 }
                 else if (gameType === 'show_hand' && data.game === 'show_hand') setSnapshot({ id, showHand: normalizeShowHandState(data) });
-                else if (gameType === 'werewolf' && data.kind === 'werewolf' && data.state) {
-                    setSnapshot({ id, werewolf: { state: normalizeWerewolfState(data.state), chat: normalizeWerewolfChat(data.chat) } });
-                }
                 else if (gameType === 'sevens' && data.kind === 'sevens') setSnapshot({ id, sevens: normalizeSevensState(data) });
                 else if (boardModule && data.kind === boardModule.kind) setSnapshot({ id, board: boardModule.normalize(data) });
                 else if (gameType === 'big_two' && data.turnOrder) setSnapshot({ id, bigTwo: normalizeBigTwoState(data) });
