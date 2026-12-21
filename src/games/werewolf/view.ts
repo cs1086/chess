@@ -27,6 +27,17 @@ export function knownRole(s: WwState, viewer: string | undefined, target: WwPlay
     return null;
 }
 
+/**
+ * viewer 看得到 target 的哪張角色圖：知道身分才看得到（自己、狼隊友、上帝視角、公開翻牌），
+ * 另外預言家查殺的人一定是狼人（狼人只有一種）。金水只知道是好人，不知道是哪個角色，所以沒有圖。
+ */
+export function portraitRole(s: WwState, viewer: string | undefined, target: WwPlayer): WwRole | null {
+    const known = knownRole(s, viewer, target);
+    if (known) return known;
+    const me = viewer ? playerOf(s, viewer) : undefined;
+    return me?.role === 'seer' && s.checks.some(c => c.target === target.id && c.wolf) ? 'wolf' : null;
+}
+
 /** 預言家自己的查驗結果：target → 是不是狼 */
 export function checkMarks(s: WwState, viewer: string | undefined): Map<string, boolean> {
     const me = viewer ? playerOf(s, viewer) : undefined;

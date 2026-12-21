@@ -4,6 +4,7 @@ import {
     CAMP_NAME, DEATH_TEXT, ROLE_CAMP, ROLE_HELP, ROLE_NAME, WIN_REASON, boardSummary, playerOf, rulesSummary, type WwPlayer, type WwRole,
     type WwState,
 } from '..';
+import { RoleArt } from './RoleArt';
 
 const ROLE_ORDER: WwRole[] = ['wolf', 'seer', 'witch', 'hunter', 'idiot', 'guard', 'villager'];
 
@@ -13,6 +14,7 @@ export function RoleCard({ state, me, onClose }: { state: WwState; me: WwPlayer;
     return (
         <Modal title="你的身分" onClose={onClose}>
             <div className={`ww-rolecard role-${me.role}`} data-zone="role-card">
+                <RoleArt role={me.role} className="ww-rolecard-art" />
                 <div className="ww-rolecard-name">{ROLE_NAME[me.role]}</div>
                 <small>{me.seat} 號 · {ROLE_CAMP[me.role] === 'wolf' ? '狼人陣營' : `好人陣營（${CAMP_NAME[ROLE_CAMP[me.role]]}）`}</small>
                 <p>{ROLE_HELP[me.role]}</p>
@@ -41,7 +43,12 @@ export function WwRules({ state, onClose }: { state: WwState; onClose: () => voi
                 </ol>
                 <h3>角色</h3>
                 <dl>
-                    {roles.map(r => <div key={r}><dt>{ROLE_NAME[r]} × {state.rules.roles.filter(x => x === r).length}</dt><dd>{ROLE_HELP[r]}</dd></div>)}
+                    {roles.map(r => (
+                        <div key={r}>
+                            <dt><RoleArt role={r} />{ROLE_NAME[r]} × {state.rules.roles.filter(x => x === r).length}</dt>
+                            <dd>{ROLE_HELP[r]}</dd>
+                        </div>
+                    ))}
                 </dl>
                 <h3>發言（語音和文字）</h3>
                 <p>輪到自己發言或發表遺言時，按住「按住說話」就能用語音講話，放開就停止；只有現在可以發言的人說話，其他人才聽得到。也可以打字，說完按「結束發言」。發言時可用「報查驗」公開宣稱預言家的查驗結果，電腦玩家會參考。</p>
@@ -80,7 +87,7 @@ export function WwResult({ state, viewer, canRestart, waitingHost, onRestart, on
                                 <tr key={p.id} className={p.role === 'wolf' ? 'is-wolf' : ''}>
                                     <td>{p.seat} 號</td>
                                     <td>{p.name}{p.id === viewer && '（你）'}{state.sheriff === p.id && ' ★警長'}</td>
-                                    <td>{ROLE_NAME[p.role]}</td>
+                                    <td><span className="ww-result-role"><RoleArt role={p.role} />{ROLE_NAME[p.role]}</span></td>
                                     <td>{deathText(p)}</td>
                                 </tr>
                             ))}

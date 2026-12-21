@@ -40,6 +40,7 @@
     .ww-rolechip.role-hunter {color:var(--hunter)} .ww-rolechip.role-idiot {color:var(--idiot)}
     .ww-rolechip.role-guard {color:var(--guard)} .ww-rolechip.role-villager {color:var(--villager)}
     .ww-rolechip.role-god {color:#d8c9ff}
+    .ww-chip-art {width:21px;height:21px;flex:none;margin-block:-3px}
 
     .ww-main {
         flex:1;min-height:0;display:grid;grid-template-columns:minmax(186px,236px) minmax(0,1fr) minmax(186px,236px);
@@ -61,11 +62,22 @@
     .ww-seat.is-talking {border-color:#7ef0c0;animation:ww-talk 1.1s ease-in-out infinite}
     .ww-seat.is-dead {opacity:.58;filter:grayscale(.8)}
     .ww-seat.is-dead .ww-who b {text-decoration:line-through;text-decoration-color:#fff6}
-    .ww-no {
-        flex:none;width:31px;height:31px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:14px;
-        background:#ffffff14;border:1px solid var(--line);font-variant-numeric:tabular-nums;
+    /* 身分牌：知道身分時翻開角色圖（左下角是座位號碼），不知道時是牌背 */
+    .ww-card {flex:none;position:relative;width:42px;height:42px}
+    .ww-card .ww-art {display:block;width:100%;height:100%}
+    .ww-card.is-back {
+        display:grid;place-items:center;border-radius:8px;border:1px solid var(--line);color:#e9f1ec;
+        font-weight:800;font-size:15px;font-variant-numeric:tabular-nums;
+        background:repeating-linear-gradient(45deg,#ffffff0b 0 3px,transparent 3px 7px),radial-gradient(circle at 50% 35%,#2b5a4d,#0f242000 75%),#0f2420;
     }
-    .ww-seat.is-me .ww-no {background:linear-gradient(105deg,#e1b779,#f9dfa3);color:#291f10;border-color:#f5cf89}
+    &.is-night .ww-card.is-back {
+        background:repeating-linear-gradient(45deg,#ffffff0b 0 3px,transparent 3px 7px),radial-gradient(circle at 50% 35%,#30407c,#11183a00 75%),#11183a;
+    }
+    .ww-card-no {
+        position:absolute;left:-5px;bottom:-5px;min-width:19px;height:19px;padding:0 4px;border-radius:999px;display:grid;place-items:center;
+        font-size:11.5px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:#f4efe2;background:#0b1715;border:1px solid #ffffff3d;
+    }
+    .ww-seat.is-me .ww-card.is-back, .ww-seat.is-me .ww-card-no {background:linear-gradient(105deg,#e1b779,#f9dfa3);color:#291f10;border-color:#f5cf89}
     .ww-who {min-width:0;display:flex;flex-direction:column;gap:4px}
     .ww-who b {font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .ww-tags {display:flex;flex-wrap:wrap;gap:4px}
@@ -157,9 +169,22 @@
     50% {box-shadow:0 0 0 4px #6cd5a54d}
 }
 
+/* 發身分：角色圖翻開 */
+@keyframes ww-deal {
+    from {opacity:0;transform:perspective(700px) rotateY(85deg) scale(.9)}
+    to {opacity:1;transform:none}
+}
+@media (prefers-reduced-motion: reduce) {
+    .club .ww-rolecard-art {animation:none}
+}
+
 /* 發身分、結果、規則（對話框在 .club 裡） */
 .club {
     .ww-rolecard {display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:6px 0 4px}
+    .ww-rolecard-art {
+        width:min(150px,40vw);height:auto;aspect-ratio:1;margin-bottom:2px;filter:drop-shadow(0 10px 20px #000a);
+        animation:ww-deal .7s cubic-bezier(.2,.8,.2,1) both;
+    }
     .ww-rolecard-name {font:800 34px/1.3 var(--title);letter-spacing:.16em;color:var(--gold)}
     .ww-rolecard.role-wolf .ww-rolecard-name {color:#ff8f86}
     .ww-rolecard p {color:#e6eee8;font-size:15px}
@@ -169,8 +194,9 @@
     .ww-rules ol {list-style:decimal}
     .ww-rules h3 {margin:14px 0 6px;color:var(--gold)}
     .ww-rules dl {display:flex;flex-direction:column;gap:8px;font-size:14px}
-    .ww-rules dt {font-weight:700;color:#f4ead2}
-    .ww-rules dd {color:var(--muted)}
+    .ww-rules dt {display:flex;align-items:center;gap:8px;font-weight:700;color:#f4ead2}
+    .ww-rules dt .ww-art {width:34px;height:34px;flex:none}
+    .ww-rules dd {color:var(--muted);padding-left:42px}
     .ww-rules {max-height:60dvh}
     .ww-result {display:flex;flex-direction:column;gap:12px}
     .ww-result-head {display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
@@ -182,6 +208,8 @@
     .ww-result td:nth-child(2) {overflow-wrap:anywhere}
     .club-modal .ww-result tr:nth-child(n) td:first-child {color:inherit;white-space:nowrap}
     .ww-result tr.is-wolf td:nth-child(3) {color:#ff8f86;font-weight:700}
+    .ww-result-role {display:inline-flex;align-items:center;gap:7px}
+    .ww-result-role .ww-art {width:26px;height:26px;flex:none}
     .ww-result + .actions {flex-wrap:wrap}
     .ww-danger {background:#8f2a2a;border-color:#c4504a;color:#fff}
 }
@@ -205,7 +233,10 @@
         .ww-seats:last-child {grid-column:2;grid-row:1}
         .ww-center {grid-column:1 / -1;grid-row:2}
         .ww-seat {min-height:42px;padding:5px 7px;gap:7px;border-radius:10px}
-        .ww-no {width:25px;height:25px;font-size:12px}
+        .ww-card {width:32px;height:32px}
+        .ww-card.is-back {font-size:12.5px;border-radius:7px}
+        .ww-card-no {left:-4px;bottom:-4px;min-width:16px;height:16px;padding:0 3px;font-size:10px}
+        .ww-chip-art {width:18px;height:18px}
         .ww-who {gap:2px}
         .ww-who b {font-size:12.5px}
         .ww-tags {flex-wrap:nowrap;overflow:hidden}
@@ -225,5 +256,7 @@
     .club .ww-result {
         th, td {padding:6px 4px;font-size:13px}
         .ww-result-head b {font-size:24px}
+        .ww-result-role {gap:5px}
+        .ww-result-role .ww-art {width:22px;height:22px}
     }
 }

@@ -17,7 +17,7 @@ export {
 } from './engine';
 export { botDelayMs, chooseKill, fakeSeerOf, isGoodSide, runBotStep, seerClaimants } from './bot';
 export {
-    DEATH_TEXT, WIN_REASON, channelVisible, chatChannel, checkMarks, knownRole, logText, logVisible, phaseTitle, speechLabel, statusText,
-    timeline, viewerKind, type WwTimelineItem, type WwViewer,
+    DEATH_TEXT, WIN_REASON, channelVisible, chatChannel, checkMarks, knownRole, logText, logVisible, phaseTitle, portraitRole, speechLabel,
+    statusText, timeline, viewerKind, type WwTimelineItem, type WwViewer,
 } from './view';
 export { normalizeWerewolfChat, normalizeWerewolfState } from './normalize';

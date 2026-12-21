@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, DoorOpen, Eye, EyeOff, HeadphoneOff, Headphones, Mic, Moon, Send, Sun, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, DoorOpen, EyeOff, HeadphoneOff, Headphones, Mic, Moon, Send, Sun, Volume2, VolumeX } from 'lucide-react';
 import { isMuted, setMuted, unlockAudio } from '../../../utils/gameAudio';
 import {
     DEATH_TEXT, ROLE_NAME, canExplode, canSpeak, castVote, chatChannel, checkMarks, chooseOrder, claimCheck, currentSpeaker, endSpeech,
     explode, finishDeath, guardProtect, isAiSeat, isLegacyWerewolf, isSpeechPhase, isVotePhase, knownRole, orderPreview, phaseTitle,
-    playerOf, seerCheck, seerClaimants, signup, speechLabel, statusText, timeline, viewerKind, voteWeight, witchAct, witchCanSave, withdraw,
-    wolfConsensus, wolfPick, type WwChannel, type WwChat, type WwPlayer, type WwState, type WwViewer,
+    playerOf, portraitRole, seerCheck, seerClaimants, signup, speechLabel, statusText, timeline, viewerKind, voteWeight, witchAct, witchCanSave,
+    withdraw, wolfConsensus, wolfPick, type WwChannel, type WwChat, type WwPlayer, type WwState, type WwViewer,
 } from '..';
 import { CHAT_MAX, sendWerewolfChat } from './commit';
 import { useWerewolfController, type WwTurnView } from './useWerewolfController';
 import { Confirm, RoleCard, WwResult, WwRules } from './WwModals';
+import { RoleArt } from './RoleArt';
 import { playWwSound } from './sound';
 import { useWerewolfVoice } from './useWerewolfVoice';
 import type { VoiceMesh, VoiceStatus } from './voice';
@@ -144,7 +145,7 @@ function Table(props: WerewolfGameProps) {
     const seat = (p: WwPlayer) => (
         <Seat key={p.id} s={s} p={p} viewer={viewer} kind={kind} turn={turn} marks={marks} claimant={claimants.includes(p.id)}
             present={presentIds.includes(p.id)} away={awayIds.includes(p.id)} selectable={selectable.includes(p.id)} selected={picked === p.id}
-            talking={talking.includes(p.id)} onPick={() => setPick(picked === p.id ? '' : p.id)} />
+            talking={talking.includes(p.id)} concealed={hideRole && p.id === viewer} onPick={() => setPick(picked === p.id ? '' : p.id)} />
     );
 
     return (
@@ -177,7 +178,7 @@ function Table(props: WerewolfGameProps) {
                     {me ? (
                         <button className={`ww-rolechip role-${hideRole ? 'hidden' : me.role}`} onClick={() => setHideRole(!hideRole)}
                             aria-label={hideRole ? '顯示身分' : '隱藏身分'} title={hideRole ? '顯示身分' : '隱藏身分'}>
-                            {hideRole ? <EyeOff size={15} /> : <Eye size={15} />}
+                            {hideRole ? <EyeOff size={15} /> : <RoleArt role={me.role} className="ww-chip-art" />}
                             {me.seat} 號 · {hideRole ? '身分已隱藏' : ROLE_NAME[me.role]}{!me.alive && ' · 已出局'}
                         </button>
                     ) : <span className="ww-rolechip role-god">{seatedMe ? '電腦接手中' : '觀戰中'} · 上帝視角</span>}
@@ -235,11 +236,13 @@ function selectableFor(s: WwState, me: WwPlayer | undefined, turn: WwTurnView | 
     return [];
 }
 
-function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, selectable, selected, talking, onPick }: {
+function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, selectable, selected, talking, concealed, onPick }: {
     s: WwState; p: WwPlayer; viewer?: string; kind: WwViewer; turn: WwTurnView | null; marks: Map<string, boolean>; claimant: boolean;
-    present: boolean; away: boolean; selectable: boolean; selected: boolean; talking: boolean; onPick: () => void;
+    present: boolean; away: boolean; selectable: boolean; selected: boolean; talking: boolean; concealed: boolean; onPick: () => void;
 }) {
-    const role = knownRole(s, viewer, p);
+    // 知道這個人的身分才翻開角色圖；沒翻開的是牌背和座位號碼
+    const role = concealed ? null : knownRole(s, viewer, p);
+    const art = concealed ? null : portraitRole(s, viewer, p);
     const mine = p.id === viewer;
     const day = s.phase !== 'night' && s.phase !== 'intro';
     const active = day && !!turn?.actors.includes(p.id) && !isVotePhase(s.phase) && s.phase !== 'sheriff_signup';
@@ -256,8 +259,14 @@ function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, select
         selected ? 'is-selected' : '', role === 'wolf' && !mine && kind === 'wolf' ? 'is-mate' : ''].filter(Boolean).join(' ');
     return (
         <button type="button" className={cls} disabled={!selectable} onClick={onPick} data-seat={p.seat}
-            aria-pressed={selectable ? selected : undefined} aria-label={`${p.seat} 號 ${p.name}${selectable ? '，點選選擇' : ''}`}>
-            <span className="ww-no">{p.seat}</span>
+            aria-pressed={selectable ? selected : undefined}
+            aria-label={`${p.seat} 號 ${p.name}${art ? `（${ROLE_NAME[art]}）` : ''}${selectable ? '，點選選擇' : ''}`}>
+            {art ? (
+                <span className="ww-card" title={ROLE_NAME[art]}>
+                    <RoleArt role={art} />
+                    <b className="ww-card-no">{p.seat}</b>
+                </span>
+            ) : <span className="ww-card is-back">{p.seat}</span>}
             <span className="ww-who">
                 <b>{p.name}{mine && '（你）'}</b>
                 <span className="ww-tags">

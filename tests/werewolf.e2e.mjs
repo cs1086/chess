@@ -145,13 +145,27 @@ async function solo() {
         const card = p.getByRole('dialog', { name: '你的身分' });
         await card.waitFor();
         await shot(p, 'role');
+        const mine = await card.locator('[data-role-art]').getAttribute('data-role-art');
+        assert.ok(mine, '發身分時有角色圖');
         await btn(card, '我知道了').click();
         assert.equal(await p.locator('.ww-seat').count(), 12);
+        assert.equal(await p.locator('.ww-seat.is-me [data-role-art]').getAttribute('data-role-art'), mine, '自己的座位翻開自己的角色圖');
+        const mates = await p.locator('.ww-seat.is-mate').count();
+        assert.equal(await p.locator('.ww-seat.is-mate [data-role-art="wolf"]').count(), mates, '狼人看得到隊友的角色圖');
+        assert.equal(await p.locator('.ww-seat [data-role-art]').count(), 1 + mates, '其他人的身分是牌背');
+        assert.equal(await p.locator('.ww-rolechip [data-role-art]').getAttribute('data-role-art'), mine);
+        await p.locator('.ww-rolechip').click();
+        assert.equal(await p.locator('.ww-seat.is-me [data-role-art]').count(), 0, '隱藏身分時自己的座位也蓋牌');
+        assert.equal(await p.locator('.ww-seat.is-me .t-role').count(), 0);
+        await p.locator('.ww-rolechip').click();
+        await p.locator('.ww-seat.is-me [data-role-art]').waitFor();
         assert.equal(await p.locator('.ww-timer').count(), 0, '不計時就不顯示倒數');
         await p.locator('.ww-root[data-phase="night"]').waitFor({ timeout: 15000 });
         await shot(p, 'night');
         await btn(p, '規則').click();
-        await p.getByRole('dialog', { name: '狼人殺規則' }).waitFor();
+        const rules = p.getByRole('dialog', { name: '狼人殺規則' });
+        await rules.waitFor();
+        assert.equal(await rules.locator('dt [data-role-art]').count(), await rules.locator('dt').count(), '規則裡每個角色都有圖');
         await shot(p, 'rules');
         await p.keyboard.press('Escape');
         await p.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -174,6 +188,7 @@ async function solo() {
         await eye.locator('.ww-root').waitFor();
         await eye.getByText('觀戰中 · 上帝視角').waitFor();
         assert.equal(await eye.locator('.ww-seat .t-role').count(), 12, '觀戰者看得到所有人的身分');
+        assert.equal(await eye.locator('.ww-seat [data-role-art]').count(), 12, '觀戰者看得到所有人的角色圖');
         assert.equal(await eye.getByLabel('發言內容').count(), 1, '觀戰者可以在亡者頻道聊天');
         await shot(eye, 'watch');
         await btn(eye, '離開').click();
@@ -223,11 +238,18 @@ async function together() {
         await closeRoleCard(a);
         await closeRoleCard(b);
         assert.equal(await roleOf(a, 'wwhost'), 1);
+        const artOf = async (p, who) => p.locator('.ww-seat').filter({ hasText: who + stamp }).locator('[data-role-art]').count();
+        assert.equal(await artOf(a, 'wwhost'), 1);
         const mates = await a.locator('.ww-seat.is-mate').count();
-        if (!mates) assert.equal(await roleOf(a, 'wwguest'), 0, '看不到別人的身分');
+        if (!mates) {
+            assert.equal(await roleOf(a, 'wwguest'), 0, '看不到別人的身分');
+            assert.equal(await artOf(a, 'wwguest'), 0, '看不到別人的角色圖');
+        }
+        assert.equal(await c.locator('.ww-seat [data-role-art]').count(), 6, '觀戰者看得到所有人的角色圖');
 
         const { said, seen } = await playToEnd([a, b], 6 * 60_000);
         for (const p of [a, b, c]) await p.getByRole('dialog', { name: '遊戲結束' }).waitFor({ timeout: 15000 });
+        assert.equal(await a.getByRole('dialog', { name: '遊戲結束' }).locator('[data-role-art]').count(), 6, '結果畫面每個人都有角色圖');
         console.log('狼人殺整局經過：', [...seen].join('、'));
         // 真人的發言和遺言都在公開頻道，另一位真人也看得到
         const heard = async (p, text) => p.locator('.ww-bubble:not(.ch-dead)').filter({ hasText: text }).first().waitFor({ state: 'attached' });

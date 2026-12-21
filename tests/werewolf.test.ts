@@ -357,6 +357,29 @@ test('狼人殺 · 電腦狼人跟著真人隊友刀人，狼人的決定只給�
     assert.equal(ww.knownRole(s, undefined, s.players[0]), 'wolf', '觀戰者是上帝視角');
 });
 
+test('狼人殺 · 角色圖：知道身分才看得到，預言家查殺的人是狼人，金水沒有圖', () => {
+    const roles: WwRole[] = ['wolf', 'wolf', 'seer', 'witch', 'hunter', 'villager', 'villager'];
+    let s = toNight(fixed(roles, { sheriff: 'off' }));
+    const art = (viewer: string | undefined, seat: number) => ww.portraitRole(s, viewer, s.players[seat - 1]);
+    const all = (viewer: string | undefined) => s.players.map(p => ww.portraitRole(s, viewer, p));
+    assert.deepEqual(all(id(s, 6)), [null, null, null, null, null, 'villager', null], '平民只看得到自己');
+    assert.deepEqual(all(id(s, 1)), ['wolf', 'wolf', null, null, null, null, null], '狼人看得到隊友');
+    assert.deepEqual(all(id(s, 3)), [null, null, 'seer', null, null, null, null], '預言家還沒查驗');
+    assert.deepEqual(all(undefined), roles, '觀戰者是上帝視角');
+
+    s = step(ww.seerCheck(s, id(s, 3), id(s, 2)), '查驗狼人');
+    assert.equal(art(id(s, 3), 2), 'wolf', '查殺的人顯示狼人');
+    assert.equal(art(id(s, 3), 1), null, '沒查驗的狼人看不到');
+    assert.equal(art(id(s, 6), 2), null, '其他人看不到預言家的查驗');
+    const gold = { ...s, checks: [...s.checks, { day: 1, target: id(s, 4), wolf: false }] };
+    assert.equal(ww.portraitRole(gold, id(s, 3), gold.players[3]), null, '金水只知道是好人');
+
+    s = { ...s, players: s.players.map(p => (p.seat === 5 ? { ...p, revealed: true } : p)) };
+    assert.equal(art(id(s, 6), 5), 'hunter', '公開的身分大家都看得到');
+    s = { ...s, players: s.players.map(p => (p.seat === 6 ? { ...p, alive: false } : p)) };
+    assert.deepEqual(all(id(s, 6)), roles, '出局後是上帝視角');
+});
+
 test('狼人殺 · 逾時與代打：保守選擇，離開後電腦接手', () => {
     const roles: WwRole[] = ['wolf', 'wolf', 'seer', 'witch', 'hunter', 'villager', 'villager'];
     const ids = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7'];
