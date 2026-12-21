@@ -11,7 +11,7 @@ npm run lint
 npm run build
 ```
 
-`npm test` 會用 esbuild 打包 `tests/*.test.ts`，再執行棋類、牌桌、撞球、房間與連線狀態的測試。產物放在 `tests/.build/`。
+`npm test` 會用 esbuild 打包 `tests/*.test.ts`，再執行棋類、牌桌、撞球、狼人殺、房間與連線狀態的測試。產物放在 `tests/.build/`。狼人殺的測試會讓電腦打完 6～12 人各種設定的整局，並檢查女巫、守衛、獵人、白痴、警長、PK、自爆、勝負、逾時代打與 Firebase 讀回。
 
 ## 多人連線與瀏覽器測試
 
@@ -34,11 +34,13 @@ VITE_DB_EMULATOR_PORT=19037 npm run dev -- --host 127.0.0.1 --port 5390 --strict
 npm run test:presence
 npm run test:ui
 npm run test:pool
+npm run test:werewolf
 ```
 
 - `test:presence` 用獨立 Firebase 用戶端測試同一 ID 換裝置、主動斷線、重連、多人同時入座和觀戰退出，使用 `demo-chess-presence`。
 - `test:ui` 用已安裝的 Chrome 開啟多個獨立瀏覽環境，測試十款遊戲和多人流程。登入前會檢查開發站是否啟用模擬器。使用 `demo-chess-ui`，桌機與手機截圖保存在 `tests/.build/screens/`。
 - `test:pool` 使用同一個模擬器，測試雙人對戰、觀戰權限、自由球、重新載入、斷線續局、三方球位同步、再戰、單機電腦與同機雙人。直接開啟 [單機球桌](http://127.0.0.1:5390/chess/?practice=pool) 也可以免登入試打。
+- `test:werewolf` 測狼人殺：電腦補到 12 人開局、預設不計時和不開放觀戰、規則、手機重新載入、觀戰的上帝視角；再由兩位真人和電腦在 6 人局打完整局（夜晚行動、上警、發言、投票、遺言），檢查發言互相看得到、結果畫面、再來一局和中途離開由電腦接手。整局約 2～4 分鐘，截圖以 `ww-` 開頭。
 - 可以用 `MULTI_ONLY=1 npm run test:ui` 單跑多人流程，或用 `SOLO_ONLY=1 npm run test:ui` 測十款遊戲的電腦補位、規則畫面及觀戰重連。
 
 測試完畢後，在啟動服務的終端機按 Ctrl+C 結束。正式建置不會啟用模擬器。這些測試不涵蓋正式 Firebase 規則、實機網路品質和所有遊戲變體。

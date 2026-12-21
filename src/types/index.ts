@@ -43,7 +43,8 @@ export type GameType =
   | 'big_two'
   | 'sevens'
   | 'show_hand'
-  | 'mahjong';
+  | 'mahjong'
+  | 'werewolf';
 
 export interface Room {
   id: string;

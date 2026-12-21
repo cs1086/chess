@@ -14,6 +14,7 @@ const PoolGame = lazy(() => import('./games/pool/PoolGame').then(m => ({ default
 const LocalPool = lazy(() => import('./games/pool/PoolGame').then(m => ({ default: m.LocalPool })));
 const SevensGame = lazy(() => import('./games/sevens/ui/SevensGame').then(m => ({ default: m.SevensGame })));
 const ShowHandGame = lazy(() => import('./games/showhand/ui/ShowHandGame').then(m => ({ default: m.ShowHandGame })));
+const WerewolfGame = lazy(() => import('./games/werewolf/ui/WerewolfGame').then(m => ({ default: m.WerewolfGame })));
 const MahjongGame = lazy(() => import('./components/Mahjong/MahjongGame').then(m => ({ default: m.MahjongGame })));
 const BigTwoGame = lazy(() => import('./components/BigTwo/BigTwoGame').then(m => ({ default: m.BigTwoGame })));
 
@@ -100,6 +101,9 @@ function Match({ session: s }: { session: ReturnType<typeof useFirebase> }) {
   } else if (room.gameType === 'show_hand' && s.showHandState) {
     view = <ShowHandGame {...table} state={s.showHandState} awayIds={s.showHandAwayIds}
       onLeave={s.leaveShowHandMatch} onRestart={s.restartShowHandMatch} />;
+  } else if (room.gameType === 'werewolf' && s.werewolfState) {
+    view = <WerewolfGame {...table} state={s.werewolfState} chat={s.werewolfChat ?? []} awayIds={s.werewolfAwayIds}
+      onLeave={s.leaveWerewolfMatch} onRestart={s.restartWerewolfMatch} />;
   } else if (isBoardGame(room.gameType) && s.boardState) {
     view = <BoardGameView {...common} room={room} state={s.boardState} awayMs={s.boardAwayMs}
       onLeave={s.leaveBoardGame} onRestart={s.restartBoardGame} />;

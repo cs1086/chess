@@ -5,7 +5,7 @@ import { GAME_CONFIGS } from '../../utils/gameConfig';
 
 const pieces: Record<GameType, string> = {
     pool: '8', chinese_dark_chess: '暗', chinese_checkers_2: '帥', gomoku: '五', go: '圍',
-    army_chess: '軍旗', chess: '♞', big_two: '2♠', sevens: '7♥', show_hand: 'A♠', mahjong: '中',
+    army_chess: '軍旗', chess: '♞', big_two: '2♠', sevens: '7♥', show_hand: 'A♠', mahjong: '中', werewolf: '狼',
 };
 const descriptions: Record<GameType, string> = {
     pool: '雙人 8 號球。點選球桌瞄準，調整力道出桿。先打完自己的實色球或花色球，再打進黑 8 即獲勝。',
@@ -19,6 +19,7 @@ const descriptions: Record<GameType, string> = {
     sevens: '從 7 開始，按同一花色向兩端接牌。無法接牌就扣牌，比較最後的扣牌分數。',
     show_hand: '看明牌、猜底牌，逐輪決定跟注、加注或棄牌，最後用五張牌比大小。',
     mahjong: '台灣十六張麻將。摸牌、吃碰槓，湊出五組面子與一對將眼，依台數計分。',
+    werewolf: '6～12 人的推理遊戲，由系統擔任法官。狼人每晚獵殺一人，神職各有技能；白天輪流發言、投票放逐可疑的人。好人放逐所有狼人獲勝，狼人殺光所有平民或所有神職獲勝。',
 };
 
 export function Piece({game}: {game: GameType}) {

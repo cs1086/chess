@@ -32,6 +32,14 @@ import {
     normalizeShowHandState, rulesFromRoom, type ShowHandGameState
 } from '../games/showhand';
 import { commitShowHandAction } from '../games/showhand/ui/useShowHandController';
+// 狼人殺：大廳只需要讀取牌局；流程（開局、離開）和牌桌畫面在用到時才下載
+import { MAX_PLAYERS as WEREWOLF_MAX, MIN_PLAYERS as WEREWOLF_MIN } from '../games/werewolf/roles';
+import {
+    isLegacyWerewolf, isMatchOver as isWerewolfMatchOver, normalizeWerewolfChat, normalizeWerewolfState,
+} from '../games/werewolf/normalize';
+import { rulesFromRoom as werewolfRulesFromRoom } from '../games/werewolf/rules';
+import type { WwChat, WwState } from '../games/werewolf/types';
+const loadWerewolf = () => Promise.all([import('../games/werewolf/engine'), import('../games/werewolf/ui/commit')]);
 
 export { SESSION_KICKED_KEY, USER_ID_KEY } from './usePlayerPresence';
 export interface Notice { id: number; text: string }
@@ -48,6 +56,7 @@ interface GameSnapshot {
     bigTwo?: BigTwoGameState;
     sevens?: SevensGameState;
     showHand?: ShowHandGameState;
+    werewolf?: { state: WwState; chat: WwChat[] };
 }
 
 export const useFirebase = (initialUserId: string | null) => {
@@ -68,6 +77,8 @@ export const useFirebase = (initialUserId: string | null) => {
     const bigTwoState = game?.bigTwo ?? null;
     const sevensState = game?.sevens ?? null;
     const showHandState = game?.showHand ?? null;
+    const werewolfState = game?.werewolf?.state ?? null;
+    const werewolfChat = game?.werewolf?.chat;
     const seated = currentRoom?.players.some(p => p.id === userId) ?? false;
     const entering = useRef(false);
     const starting = useRef(false);
@@ -273,7 +284,9 @@ export const useFirebase = (initialUserId: string | null) => {
         starting.current = true;
         try {
             const initial = create();
-            const game = boardModuleFor(currentRoom.gameType) ? initial : { ...initial, turnStartedAt: serverTimestamp() };
+            // 狼人殺的牌局在 games/{id}/state，計時起點寫在裡面（開局時一起帶上）
+            const stamped = boardModuleFor(currentRoom.gameType) || currentRoom.gameType === 'werewolf';
+            const game = stamped ? initial : { ...initial, turnStartedAt: serverTimestamp() };
             await set(gameRef, toFirebaseValue(game));
             const result = await changeRoom(currentRoom.id, room => publishGame(room, currentRoom, user.id, gameId));
             if (result && (!result.committed || !result.snapshot.exists())) {
@@ -341,6 +354,17 @@ export const useFirebase = (initialUserId: string | null) => {
                 return openGame(() => createShowHandGame(seats, {
                     ...rulesFromRoom(currentRoom.options, seats.length), spectators: currentRoom.allowSpectators,
                 }));
+            case 'werewolf': {
+                const size = tableSizeOf('werewolf', currentRoom.options);
+                if ((size !== null && seats.length !== size) || seats.length < WEREWOLF_MIN || seats.length > WEREWOLF_MAX) {
+                    notify(size ? `這一桌是 ${size} 人局，目前有 ${seats.length} 人` : `狼人殺需要 ${WEREWOLF_MIN}～${WEREWOLF_MAX} 人`);
+                    return;
+                }
+                const engine = await loadWerewolf().then(([m]) => m, () => null);
+                if (!engine) { notify('載入狼人殺失敗，請重新整理頁面後再試'); return; }
+                const rules = { ...werewolfRulesFromRoom(currentRoom.options, seats.length), spectators: currentRoom.allowSpectators };
+                return openGame(() => ({ kind: 'werewolf', state: { ...engine.createWerewolfGame(seats, rules), turnStartedAt: serverTimestamp() } }));
+            }
             default: notify('這個遊戲尚未開放');
         }
     };
@@ -380,6 +404,9 @@ export const useFirebase = (initialUserId: string | null) => {
                     });
                 }
                 else if (gameType === 'show_hand' && data.game === 'show_hand') setSnapshot({ id, showHand: normalizeShowHandState(data) });
+                else if (gameType === 'werewolf' && data.kind === 'werewolf' && data.state) {
+                    setSnapshot({ id, werewolf: { state: normalizeWerewolfState(data.state), chat: normalizeWerewolfChat(data.chat) } });
+                }
                 else if (gameType === 'sevens' && data.kind === 'sevens') setSnapshot({ id, sevens: normalizeSevensState(data) });
                 else if (boardModule && data.kind === boardModule.kind) setSnapshot({ id, board: boardModule.normalize(data) });
                 else if (gameType === 'big_two' && data.turnOrder) setSnapshot({ id, bigTwo: normalizeBigTwoState(data) });
@@ -400,6 +427,7 @@ export const useFirebase = (initialUserId: string | null) => {
         || (bigTwoState && isBigTwoMatchOver(bigTwoState))
         || (sevensState && isSevensMatchOver(sevensState))
         || (showHandState && isShowHandMatchOver(showHandState))
+        || (werewolfState && isWerewolfMatchOver(werewolfState))
         || (mahjongState?.gameStatus === 'ended' && getNextRoundInfo(mahjongState).matchOver));
     useEffect(() => {
         if (!connected || !seated || !over || !currentGameId || currentRoom?.status !== 'playing') return;
@@ -459,6 +487,30 @@ export const useFirebase = (initialUserId: string | null) => {
     const restartShowHandMatch = async () => {
         if (!currentRoom || !showHandState || !isShowHandMatchOver(showHandState)) return;
         return openGame(() => createShowHandGame(rematchSeats(currentRoom, showHandState.players), showHandState.rules));
+    };
+
+    /** 狼人殺中途離開：座位和身分交給電腦，這一局繼續 */
+    const leaveWerewolfMatch = async () => {
+        if (!user || !currentRoom) return;
+        if (!seated) return leaveSpectating();
+        if (!currentGameId || !werewolfState || !othersSeated || isLegacyWerewolf(werewolfState) || isWerewolfMatchOver(werewolfState)) {
+            return exitGame();
+        }
+        const gameId = currentGameId;
+        const next = await loadWerewolf().then(
+            ([engine, sync]) => sync.commitWerewolfAction(gameId, currentRoom.id, s => engine.leaveSeat(s, user.id) ?? s),
+            () => null,
+        );
+        if (!next) { notify('離開牌局失敗，請再試一次'); return; }
+        return leaveRoom();
+    };
+
+    const restartWerewolfMatch = async () => {
+        if (!currentRoom || !werewolfState || !isWerewolfMatchOver(werewolfState)) return;
+        const engine = await loadWerewolf().then(([m]) => m, () => null);
+        if (!engine) { notify('載入狼人殺失敗，請重新整理頁面後再試'); return; }
+        const seats = rematchSeats(currentRoom, werewolfState.players);
+        return openGame(() => ({ kind: 'werewolf', state: { ...engine.createWerewolfGame(seats, werewolfState.rules), turnStartedAt: serverTimestamp() } }));
     };
 
     const leaveBigTwoMatch = async () => {
@@ -574,7 +626,7 @@ export const useFirebase = (initialUserId: string | null) => {
         return out;
     }, [boardState, allUsers, usersLoaded, clock, serverOffset]);
 
-    const tablePlayers = bigTwoState?.players ?? sevensState?.players ?? showHandState?.players ?? mahjongState?.players;
+    const tablePlayers = bigTwoState?.players ?? sevensState?.players ?? showHandState?.players ?? werewolfState?.players ?? mahjongState?.players;
     const awayIds = useMemo(() => {
         if (!tablePlayers || !usersLoaded) return [];
         const now = clock + serverOffset;
@@ -590,6 +642,11 @@ export const useFirebase = (initialUserId: string | null) => {
         showHandAwayIds: awayIds,
         leaveShowHandMatch,
         restartShowHandMatch,
+        werewolfState,
+        werewolfChat,
+        werewolfAwayIds: awayIds,
+        leaveWerewolfMatch,
+        restartWerewolfMatch,
         leaderboard,
         records,
         presence: usersLoaded ? allUsers : undefined,

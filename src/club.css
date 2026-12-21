@@ -87,7 +87,7 @@
     .collection {border-top:1px solid #e5c28838;padding:26px 0 44px}
     .features {gap:24px;color:var(--muted);font-size:13px}
     .features svg {width:17px}
-    .game-shelf {display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:12px;margin-top:20px}
+    .game-shelf {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;margin-top:20px}
     .game-shelf button {
         display:grid;justify-items:center;align-content:center;gap:10px;min-height:112px;
         background:linear-gradient(#1b3e35ad,#0e2c26aa);border:1px solid var(--edge);border-radius:13px;
@@ -132,6 +132,12 @@
     &.token-sevens i {color:#b62e22;box-shadow:-5px 3px #285582,-6px 3px #f7ebce}
     &.token-show_hand i {box-shadow:-5px 3px #165348,-6px 3px #f7ebce,-10px 6px #a93a2a,-11px 6px #f7ebce}
     &.token-mahjong i {font:800 26px/1 var(--title);color:#be3121;box-shadow:0 2px #c8bda3,0 5px #138c65;transform:rotate(-6deg)}
+    &.token-werewolf {
+        position:relative;
+        i {width:43px;height:43px;border-radius:50%;font-size:22px;color:#ffa395;border:2px solid #7d8bd0;
+            background:radial-gradient(circle at 68% 26%,#3b4b92,#151c40 62%,#090d22);box-shadow:0 3px #1b2350,inset 0 0 6px #0009}
+        &::after {content:"";position:absolute;right:3px;top:2px;width:13px;height:13px;border-radius:50%;box-shadow:-3px 3px 0 0 #f5dc9a}
+    }
 }
 
 .club {

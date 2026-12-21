@@ -14,6 +14,7 @@ import { COLOR_CHOICES, GO_CLOCKS, GO_DEFAULT_CLOCK, HANDICAP_CHOICES, KOMI_CHOI
 import { MAX_HANDICAP, isBoardSize } from './go/rules';
 import { SEVENS_OPTION_DEFS } from './sevens';
 import { SHOW_HAND_OPTIONS } from './showhand/rules';
+import { WEREWOLF_OPTIONS } from './werewolf/rules';
 
 type Values = Record<string, string>;
 
@@ -223,6 +224,8 @@ export const GAME_OPTIONS: Partial<Record<GameType, OptionDef[]>> = {
         },
         ...SHOW_HAND_OPTIONS.filter(d => d.key !== 'spectators'),
     ],
+    // 狼人殺：人數決定板子（6～12 人），觀戰用房間本身的設定
+    werewolf: WEREWOLF_OPTIONS,
 };
 
 const allowed = (def: OptionDef, values: Values, withBots: boolean) => def.choices.filter(c => !c.when || c.when(values, withBots));
@@ -235,6 +238,10 @@ export function tableSizeOf(gameType: GameType, options: Values | undefined): nu
     if (gameType === 'show_hand') {
         const seats = resolveOptions(gameType, options).seats;
         return seats === 'auto' ? null : Number(seats);
+    }
+    if (gameType === 'werewolf') {
+        const players = resolveOptions(gameType, options).players;
+        return players === 'auto' ? null : Number(players);
     }
     if (gameType !== 'sevens') return null;
     return resolveOptions(gameType, options).players === '3' ? 3 : 4;
