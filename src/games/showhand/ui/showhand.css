@@ -298,3 +298,16 @@
 .sh-root .sh-result { max-height: 530px; overflow-y: auto; }
 .sh-root .sh-raise { background: linear-gradient(150deg, #143e38, #07231f); }
 .sh-root .sh-pick { box-shadow: 0 0 0 3px #f6d48c, 0 0 26px #fbd57450; border-radius: 9px; }
+
+/* 貓哥透視：下一輪會發到的牌，半透明、虛線外框 */
+.sh-peek-next {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1.5px dashed #7cf4ffaa;
+  border-radius: 9px;
+  opacity: 0.88;
+}

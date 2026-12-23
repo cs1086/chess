@@ -77,7 +77,7 @@ export function PoolGame({state, gameId, roomId, userId, hostId, spectating, spe
         return true;
     }, [connected, gameId, roomId, serverOffset, state, userId, seat, away, bot, opponent, since]);
 
-    return <PoolView gameId={gameId} state={state} seat={seat} connected={connected} spectators={spectators} offset={serverOffset}
+    return <PoolView gameId={gameId} userId={userId} state={state} seat={seat} connected={connected} spectators={spectators} offset={serverOffset}
         remote={remote} preview={preview} send={send} bot={bot} away={away} exit={onLeave} back={onBackToRoom} />;
 }
 

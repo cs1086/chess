@@ -6,7 +6,10 @@ import { BoardGameShell, type BoardGameProps, type ShellContext, type StatusView
 import { seatInfo } from '../../common/ui/seat';
 import { speak } from '../../../utils/gameAudio';
 import { BLACK, FIFTY_MOVE_PLIES, WHITE, inCheck, repetitionCount, toMove } from '../board';
-import { formatSan, spokenMove, type NotationStyle } from '../notation';
+import { formatSan, spokenMove, toSan, type NotationStyle } from '../notation';
+import { thinkChess } from '../aiClient';
+import { useCatPeek } from '../../../components/Common/catPeek';
+import { CAT_STUCK, useCatHint } from '../../common/ui/useCatHint';
 import { chessModule } from '../module';
 import { END_TEXT, capturedPieces, chessPositions, materialBalance, playChess, sortPieces, type ChessState } from '../game';
 import { ChessBoard } from './ChessBoard';
@@ -33,7 +36,8 @@ function loadStyle(): NotationStyle {
 
 export function ChessGame(props: BoardGameProps<ChessState>) {
     const { state, room, userId } = props;
-    const { mySide, spectating, playing } = seatInfo(state, room, userId);
+    const { mySide, spectating, playing, myTurn } = seatInfo(state, room, userId);
+    const cat = useCatPeek(userId);
 
     const [spectatorFlip, setSpectatorFlip] = useState(false);
     const flipped = spectating ? spectatorFlip : mySide === BLACK;
@@ -57,6 +61,10 @@ export function ChessGame(props: BoardGameProps<ChessState>) {
     const lost = useMemo(() => capturedPieces(state), [state]);
     const balance = useMemo(() => materialBalance(position), [position]);
     const moves = useMemo(() => state.history.map((m, i) => formatSan(m.s, (startSide + i) % 2, style)), [state.history, startSide, style]);
+    // 貓哥提示：電腦用最高棋力替我想一步
+    const hint = useCatHint(cat.on && myTurn, `${props.gameId}:${state.history.length}:${state.history[state.history.length - 1]?.s ?? ''}`,
+        () => thinkChess(state.pos.start, state.history, 3));
+    const catNote = !cat.on || !myTurn ? null : hint.move ? `貓哥建議：${formatSan(toSan(position, hint.move), position.side, style)}` : hint.thinking ? '貓哥思考中…' : CAT_STUCK;
 
     // 走棋：音效、喊將軍與將死、語音報棋
     const onEvent = useCallback((e: BoardEvent, ctx: ShellContext<ChessState>, last: boolean) => {
@@ -96,6 +104,9 @@ export function ChessGame(props: BoardGameProps<ChessState>) {
                 {...props}
                 module={chessModule}
                 title="西洋棋"
+                peek={cat}
+                catMode="hint"
+                catNote={catNote}
                 rules={CHESS_RULES}
                 sideName={sideName}
                 bottomSide={flipped ? BLACK : WHITE}
@@ -138,6 +149,7 @@ export function ChessGame(props: BoardGameProps<ChessState>) {
                             history={state.history}
                             flipped={flipped}
                             movable={ctx.myTurn && !ctx.busy ? mySide : -1}
+                            hint={hint.move}
                             onMove={m => ctx.run(ctx.actions.move((s, side, t) => playChess(s, side, m, t)))}
                             onIllegal={ctx.flash}
                         />

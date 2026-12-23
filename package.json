@@ -15,6 +15,7 @@
     "test:ui": "node tests/club.e2e.mjs",
     "test:pool": "node tests/pool.e2e.mjs",
     "test:werewolf": "node tests/werewolf.e2e.mjs",
+    "test:cheat": "node tests/cheat.e2e.mjs",
     "test:connection": "node tests/connection.e2e.mjs"
   },
   "dependencies": {

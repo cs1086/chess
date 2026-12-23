@@ -152,6 +152,32 @@ export function viewFor(g: ArmyGame, viewer: number): ArmyView {
     };
 }
 
+/**
+ * 貓哥透視：視角裡蓋著的棋子實際是什麼（點 → 種類）。
+ * 佈陣中看對手目前的草稿（觀戰者兩邊都看），開戰後看完整盤面裡 view 蓋著的敵子。
+ */
+export function peekTypes(pos: { phase: 'setup' | 'play'; setups: string[]; board: string }, view: ArmyView | null, viewer: number): Record<number, number> {
+    const out: Record<number, number> = {};
+    if (pos.phase === 'setup') {
+        for (let side = 0; side < 2; side++) {
+            const setup = pos.setups[side];
+            if (side === viewer || !setup || setup.length !== PIECES_PER_SIDE) continue;
+            for (let k = 0; k < PIECES_PER_SIDE; k++) {
+                const type = setupType(setup, k);
+                if (type && type !== UNKNOWN) out[SETUP_POINTS[side][k]] = type;
+            }
+        }
+        return out;
+    }
+    if (!view) return out;
+    const full = parseBoard(pos.board);
+    for (let p = 0; p < 60; p++) {
+        const ch = view.board[p];
+        if ((ch === 'X' || ch === 'x') && full[p]) out[p] = typeOf(full[p]);
+    }
+    return out;
+}
+
 // ---------- 畫面用的小工具（只用視角裡的資訊） ----------
 
 export interface ViewCell {

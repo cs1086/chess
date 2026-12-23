@@ -11,7 +11,8 @@ import {
 } from '../game';
 import { PRESETS, flipSetup, isValidSetup, randomSetup, swapSetup } from '../setup';
 import { deducedIdentities } from '../knowledge';
-import { describeRecord, viewFor, type ArmyView } from '../view';
+import { describeRecord, peekTypes, viewFor, type ArmyView } from '../view';
+import { useCatPeek } from '../../../components/Common/catPeek';
 import { quietWarning } from '../referee';
 import {
     BATTALION, BOMB, BRIGADE, COMPANY, CORPS, DIVISION, ENGINEER, FLAG, MARSHAL, MAX_TIMEOUTS, MINE, PLATOON, QUIET_LIMIT, REGIMENT,
@@ -63,6 +64,7 @@ export function ArmyGame(props: BoardGameProps<ArmyState>) {
     const { state, room, userId, gameId } = props;
     const { mySide, spectating, playing } = seatInfo(state, room, userId);
     const setupPhase = state.pos.phase === 'setup';
+    const cat = useCatPeek(userId);
     const [spectatorFlip, setSpectatorFlip] = useState(false);
     const bottomSide = spectating ? (spectatorFlip ? 1 : 0) : mySide;
     const flipped = bottomSide === 1;
@@ -90,6 +92,11 @@ export function ArmyGame(props: BoardGameProps<ArmyState>) {
     const view: ArmyView | null = useMemo(
         () => (setupPhase ? null : viewFor(gameOf(state), spectating ? -1 : mySide)),
         [state, setupPhase, spectating, mySide]
+    );
+    // 貓哥透視（人馬王）：佈陣中看對手的草稿，開戰後看對手的暗子
+    const peek = useMemo(
+        () => (cat.on ? peekTypes(state.pos, view, spectating ? -1 : mySide) : undefined),
+        [cat.on, state.pos, view, spectating, mySide]
     );
     const deduced = useMemo(() => {
         if (!view || spectating || !playing) return {};
@@ -285,6 +292,7 @@ export function ArmyGame(props: BoardGameProps<ArmyState>) {
             {...props}
             module={armyModule}
             title="陸軍棋"
+            peek={cat}
             rules={ARMY_RULES}
             sideName={sideName}
             bottomSide={bottomSide}
@@ -324,6 +332,7 @@ export function ArmyGame(props: BoardGameProps<ArmyState>) {
                             view={view}
                             deduced={deduced}
                             marks={marks}
+                            peek={peek}
                             onSwap={(i, j) => applySetup(ctx.actions, swapSetup(shownSetup, i, j))}
                             onMove={(from, to) => ctx.run(ctx.actions.move((s, side, now) => playArmy(s, side, from, to, now)))}
                             onMark={spectating ? undefined : onMark}

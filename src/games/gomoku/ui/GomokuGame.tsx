@@ -5,9 +5,12 @@ import { playBoardSound } from '../../common/boardSound';
 import { BoardGameShell, type BoardGameProps, type ShellContext, type StatusView } from '../../common/ui/BoardGameShell';
 import { seatInfo } from '../../common/ui/seat';
 import { speak } from '../../../utils/gameAudio';
-import { BLACK, WHITE, boardFromString, centerOf, forbiddenPoints, withinCenter, type Stone } from '../rules';
+import { BLACK, WHITE, boardFromString, centerOf, forbiddenPoints, pointName, withinCenter, type Stone } from '../rules';
 import { foulStones } from '../foul';
 import { gomokuModule } from '../module';
+import { thinkGomokuAsync } from '../aiClient';
+import { useCatPeek } from '../../../components/Common/catPeek';
+import { CAT_STUCK, useCatHint } from '../../common/ui/useCatHint';
 import {
     END_TEXT, OPENING_NAME, RULE_NAME, canPass, chooseOpening, colorOfSeat, moveNumbers, moveText, offerFifth, offerProblem, passGomoku,
     placementProblem, placingColor, playGomoku, selectFifth, type GmState,
@@ -46,8 +49,15 @@ const remember = (key: string, on: boolean) => {
 export function GomokuGame(props: BoardGameProps<GmState>) {
     const { state, room, userId } = props;
     const { pos } = state;
-    const { mySide, spectating, playing } = seatInfo(state, room, userId);
+    const { mySide, spectating, playing, myTurn } = seatInfo(state, room, userId);
     const myColor = colorOfSeat(pos, mySide);
+    const cat = useCatPeek(userId);
+    // 貓哥提示：正式對局（開局選擇以後）輪到我時，電腦用最高棋力替我找落點
+    const hintOn = cat.on && myTurn && pos.phase === 'play';
+    const hint = useCatHint(hintOn, `${props.gameId}:${state.history.length}:${pos.board}`,
+        () => thinkGomokuAsync({ n: pos.n, rule: pos.rule, board: pos.board, next: pos.next, level: 3 }));
+    const catNote = !cat.on || !myTurn ? null : !hintOn ? '貓哥：開局選擇階段沒有提示'
+        : hint.move === null ? (hint.thinking ? '貓哥思考中…' : CAT_STUCK) : `貓哥建議：${hint.move < 0 ? '放棄這一手' : pointName(pos.n, hint.move)}`;
 
     const [confirm, setConfirm] = useState(initialConfirm);
     const [numbersOn, setNumbersOn] = useState(initialNumbers);
@@ -268,6 +278,9 @@ export function GomokuGame(props: BoardGameProps<GmState>) {
             {...props}
             module={gomokuModule}
             title="五子棋"
+            peek={cat}
+            catMode="hint"
+            catNote={catNote}
             rules={GOMOKU_RULES}
             sideName={sideName}
             bottomSide={spectating ? 0 : mySide}
@@ -298,6 +311,7 @@ export function GomokuGame(props: BoardGameProps<GmState>) {
                         confirm={confirm}
                         forbidden={forbidden}
                         zone={myAction ? zone : null}
+                        hint={hint.move}
                         offers={offersShown}
                         winLine={pos.line}
                         foul={foul}

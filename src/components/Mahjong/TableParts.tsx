@@ -118,6 +118,32 @@ export const OpponentHand = React.memo(function OpponentHand({ hand, pos, reveal
     );
 });
 
+// ---------- 貓哥透視：牌牆 ----------
+
+/** 牌牆接下來的牌：一般摸牌從牌牆尾端拿，補花、槓從前端補（只有人馬王的畫面） */
+export const WallPeek = React.memo(function WallPeek({ wall }: { wall: Tile[] }) {
+    const next = wall.slice(-8).reverse();
+    const back = wall.slice(0, 2);
+    if (!next.length) return null;
+    return (
+        <div className="mj-panel rounded-xl px-2.5 pt-1.5 pb-2 cat-peeked" data-peek-wall={wall.length} style={{ width: 150 }}>
+            <div className="flex items-center justify-between gap-1">
+                <span className="cat-peek-tag">貓哥・牌牆</span>
+                <span className="text-[11px] font-bold text-[#cfe9e4]">依序摸到</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 mt-1.5 justify-items-center">
+                {next.map(t => <MahjongTile key={t.id} tile={t} size="sm" />)}
+            </div>
+            {back.length > 0 && (
+                <div className="flex items-center justify-between mt-1.5">
+                    <span className="text-[11px] font-bold text-[#cfe9e4] leading-tight">補花、槓<br />補到</span>
+                    <div className="flex gap-1">{back.map(t => <MahjongTile key={t.id} tile={t} size="sm" />)}</div>
+                </div>
+            )}
+        </div>
+    );
+});
+
 // ---------- 太長就縮小 ----------
 
 /**

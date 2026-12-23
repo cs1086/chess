@@ -1,8 +1,8 @@
-import type { ShowHandGameState, ShowHandLogEntry, ShowHandMove } from './types';
+import type { ShowHandCard, ShowHandGameState, ShowHandLogEntry, ShowHandMove } from './types';
 import { describeHand } from './hands';
 import { legalActions, type ShowHandLegal } from './betting';
 import { buildPots } from './settle';
-import { isLive, seatOf } from './table';
+import { isLive, seatOf, seatsFrom } from './table';
 
 /*
  * 畫面用：每個人看得到什麼（§8.4、§8.6）、按鈕和快捷金額（§3.9）、牌型提示（§8.8）、動作文字。
@@ -93,6 +93,26 @@ export function ownHandText(state: ShowHandGameState, playerId: string): string 
     const p = state.players[seatOf(state, playerId)];
     if (!p || !p.hole || p.up.length === 0) return '';
     return `你的牌：${describeHand([p.hole, ...p.up], state.rules)}`;
+}
+
+/** 貓哥透視：別人的整手牌（底牌加明牌）是什麼牌型 */
+export function peekHandText(state: ShowHandGameState, playerId: string): string {
+    const p = state.players[seatOf(state, playerId)];
+    if (!p || !p.hole || p.up.length === 0) return '';
+    return `透視：${describeHand([p.hole, ...p.up], state.rules)}`;
+}
+
+/**
+ * 貓哥透視：下一輪明牌會發給誰哪一張（牌局原始資料，不是 viewFor 的結果）。
+ * 照現在還沒棄牌的人、從莊家下一位起每人一張；這一輪有人棄牌，順序就會跟著變。
+ */
+export function peekNextCards(state: ShowHandGameState): Map<string, ShowHandCard> {
+    const out = new Map<string, ShowHandCard>();
+    if (state.gameStatus !== 'playing' || state.result || state.street >= 4) return out;
+    const order = seatsFrom(state, state.dealer + 1).filter(i => isLive(state.players[i]));
+    if (order.length < 2 || state.deck.length < order.length) return out;
+    order.forEach((seat, k) => out.set(state.players[seat].id, state.deck[k]));
+    return out;
 }
 
 /** 下注紀錄的文字，例如「下注 200」「下注到 400」「加注到 600」「跟注 400（全下）」「梭哈 900」（「到」是本手累計） */

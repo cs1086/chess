@@ -1,7 +1,7 @@
 import { groupOf, onEight, type PoolState } from './game';
 import { W, H, R, POCKETS, canPlace, guide, powerForDistance, simulate, type Point, type Ball } from './physics';
 
-type Shot = { point: Point; angle: number; power: number };
+export type Shot = { point: Point; angle: number; power: number };
 type Plan = { shot: Shot; cost: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const angleTo = (a: Point, b: Point) => Math.atan2(b.y - a.y, b.x - a.x);
@@ -41,7 +41,7 @@ function sightError(shot: number, ball: number, pocket: Point): number {
     return (fraction - 0.5) * 0.028;
 }
 
-function potPlans(state: PoolState, targets: Ball[], cue: Point): Plan[] {
+function potPlans(state: PoolState, targets: Ball[], cue: Point, exact: boolean): Plan[] {
     const plans: Plan[] = [];
     for (const b of targets) {
         for (const pocket of POCKETS) {
@@ -68,7 +68,7 @@ function potPlans(state: PoolState, targets: Ball[], cue: Point): Plan[] {
                 // 正向速度傳遞約 98.5%，滾動距離與速度平方成正比。
                 const power = powerForDistance(run + (travel + 65) / (0.97 * cosine ** 2));
                 plans.push({
-                    shot: { angle: angleTo(point, hit) + sightError(state.shot, b.id, pocket), point, power },
+                    shot: { angle: angleTo(point, hit) + (exact ? 0 : sightError(state.shot, b.id, pocket)), point, power },
                     cost: travel + 0.7 * run + (1 - cosine) * 800,
                 });
             }
@@ -110,7 +110,8 @@ function safetyPlans(state: PoolState, targets: Ball[], point: Point): Plan[] {
     return plans.sort(byCost);
 }
 
-export function poolBot(state: PoolState): Shot {
+/** exact：不加電腦的瞄準誤差（貓哥提示用，給出最有把握的一桿） */
+export function poolBot(state: PoolState, exact = false): Shot {
     const { balls, groups, turn } = state;
     const cue = { x: balls[0].x, y: balls[0].y };
     if (state.breakShot) return { point: cue, angle: angleTo(cue, balls[1]), power: 0.96 };
@@ -119,17 +120,22 @@ export function poolBot(state: PoolState): Shot {
         : b.id !== 8 && (groups[turn] === 'open' || groups[turn] === groupOf(b.id))));
     const legal = new Set(targets.map(b => b.id));
 
-    // 每次最多試算四個進袋方案和四個解球方案，不記錄影格或聲音。
+    // 每次最多試算四個進袋方案和四個解球方案（提示多試幾個），不記錄影格或聲音。
+    // 提示時優先挑試算真的打進自己球（可以繼續打）的一桿，沒有才退回第一個不犯規的。
     const tryPlans = (plans: Plan[]): Shot | undefined => {
-        for (const { shot } of plans.slice(0, 4)) {
+        let fallback: Shot | undefined;
+        for (const { shot } of plans.slice(0, exact ? 10 : 4)) {
             const layout = state.inHand ? [{ ...balls[0], ...shot.point, down: false }, ...balls.slice(1)] : balls;
             const result = simulate(layout, shot.angle, shot.power);
             const { first, potted, rail } = result;
             if (first === null || !legal.has(first) || potted.includes(0) || (!eight && potted.includes(8))) continue;
-            if (rail || potted.length) return shot;
+            if (!rail && !potted.length) continue;
+            if (!exact || potted.some(id => legal.has(id))) return shot;
+            fallback ??= shot;
         }
+        return fallback;
     };
-    const scoring = tryPlans(potPlans(state, targets, cue));
+    const scoring = tryPlans(potPlans(state, targets, cue, exact));
     if (scoring) return scoring;
     const safeties = safetyPlans(state, targets, cue);
     return tryPlans(safeties) ?? safeties[0]?.shot ??

@@ -29,6 +29,8 @@ interface ArmyBoardProps {
     deduced?: Record<number, number>;
     /** 敵子標記 { 棋子編號: 文字 } */
     marks?: Record<number, string>;
+    /** 貓哥透視：蓋著的棋子實際是什麼 { 點: 種類 } */
+    peek?: Record<number, number>;
     onMove?: (from: number, to: number) => void;
     onSwap?: (i: number, j: number) => void;
     onMark?: (id: number, text: string | null) => void;
@@ -514,6 +516,7 @@ export function ArmyBoard(props: ArmyBoardProps) {
                     const [x, y] = dragging ? [drag!.x, drag!.y] : pointXY(c.p, flipped);
                     const mine = c.side === mySide;
                     const guess = !mine && c.type === UNKNOWN && c.id >= 0 ? marks[c.id] : undefined;
+                    const seen = c.type === UNKNOWN ? props.peek?.[c.p] ?? null : null;
                     return (
                         <div
                             key={c.key}
@@ -522,9 +525,10 @@ export function ArmyBoard(props: ArmyBoardProps) {
                             data-side={c.side}
                             data-type={c.type === UNKNOWN ? 'x' : c.type}
                             data-id={c.id}
+                            data-peek={seen ?? undefined}
                             style={{ transform: `translate(${x - PIECE_W / 2}px, ${y - PIECE_H / 2}px)` }}
                         >
-                            <ArmyPiece side={c.side} type={c.type} guess={guess ? `${guess}？` : null} deduced={c.type === UNKNOWN && mode === 'play' && !mine ? deduced[c.p] ?? null : null} />
+                            <ArmyPiece side={c.side} type={c.type} guess={guess ? `${guess}？` : null} deduced={c.type === UNKNOWN && mode === 'play' && !mine ? deduced[c.p] ?? null : null} peek={seen} />
                         </div>
                     );
                 })}

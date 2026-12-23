@@ -3,6 +3,7 @@ import { isBotId, type BoardEvent, type GameEnd } from '../../common/types';
 import { playBoardSound } from '../../common/boardSound';
 import { BoardGameShell, type BoardGameProps, type ShellContext, type StatusView } from '../../common/ui/BoardGameShell';
 import { seatInfo } from '../../common/ui/seat';
+import { useCatPeek } from '../../../components/Common/catPeek';
 import { speak } from '../../../utils/gameAudio';
 import { BLACK, COLOR_NAME, PIECE_TYPES, RED, hiddenCounts, pieceCode, rankOf } from '../board';
 import { darkChessModule } from '../module';
@@ -21,6 +22,7 @@ const byRank = (a: string, b: string) => rankOf(b) - rankOf(a);
 export function DarkChessGame(props: BoardGameProps<DcState>) {
     const { state, room, userId } = props;
     const { mySide, spectating, playing } = seatInfo(state, room, userId);
+    const peek = useCatPeek(userId);
     const myColor = seatColor(state, mySide);
     const decided = state.pos.red >= 0;
     const sideName = useCallback((side: number) => sideLabel(state, side), [state]);
@@ -75,6 +77,7 @@ export function DarkChessGame(props: BoardGameProps<DcState>) {
             {...props}
             module={darkChessModule}
             title="暗棋"
+            peek={peek}
             rules={DARK_CHESS_RULES}
             sideName={sideName}
             bottomSide={spectating ? 0 : mySide}
@@ -107,6 +110,7 @@ export function DarkChessGame(props: BoardGameProps<DcState>) {
                             live={ctx.myTurn && !ctx.busy}
                             onAct={(from, to) => ctx.run(ctx.actions.move((s, side, t) => playDarkChess(s, side, from, to, t)))}
                             onIllegal={ctx.flash}
+                            peek={peek.on ? state.pos.deal : undefined}
                         />
                     </div>
                     <HiddenTracker color={BLACK} counts={hidden} x={600 - 9 - 104} />

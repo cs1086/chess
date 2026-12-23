@@ -4,9 +4,12 @@ import { useStageScale } from '../../../hooks/useStageScale';
 import { LeaveDialog } from '../../../components/Mahjong/LeaveDialog';
 import {
     actionText, currentPots, isLegacyShowHand, isLive, isLocked, isShowHandBot, legalActions, maxBet, ownHandText,
-    potTotal, preActionMove, quickAmounts, seatOf, streetCap, upCardsText, viewFor,
-    type ShowHandGameState, type ShowHandPlayer, type ShowHandPreAction,
+    peekHandText, peekNextCards, potTotal, preActionMove, quickAmounts, seatOf, streetCap, upCardsText, viewFor,
+    type ShowHandCard, type ShowHandGameState, type ShowHandPlayer, type ShowHandPreAction,
 } from '..';
+import { CatBadge } from '../../../components/Common/CatBadge';
+import { useCatPeek } from '../../../components/Common/catPeek';
+import { ShCard } from './ShCard';
 import { BET_AT, POD_AT, SEAT_ORDER, cardsCenterOf, type ShSeatPos, type ShSeatStatus } from './layout';
 import { isMuted, isVoiceOn, playShSound, setMuted, setVoiceOn, speak, unlockAudio } from './sound';
 import { SH_TIMING, finalDealCards, formatChips, introMsOf, resultIntroMs } from './timing';
@@ -45,15 +48,18 @@ function seatStatus(p: ShowHandPlayer, present: string[], away: string[]): ShSea
     return p.auto ? 'auto' : null;
 }
 
-/** 只接收 viewFor 過濾後的資料。選明牌時，沒選好的對手只有兩張牌背。 */
-function cardsFor(view: ShowHandGameState, p: ShowHandPlayer, seat: number, turn: ShowHandTurnView | null, mine: boolean): PodCard[] {
-    if (!p.inHand || (p.folded && !mine && view.rules.foldedCards === 'hide')) return [];
-    const visible = p.choosing ? (mine ? p.pending : [null, null]) : [p.hole, ...p.up];
+/**
+ * 只接收 viewFor 過濾後的資料。選明牌時，沒選好的對手只有兩張牌背。
+ * peek（貓哥透視）時傳進來的是原始牌局：別人的底牌、還沒選的兩張暗牌都看得到。
+ */
+function cardsFor(view: ShowHandGameState, p: ShowHandPlayer, seat: number, turn: ShowHandTurnView | null, mine: boolean, peek = false): PodCard[] {
+    if (!p.inHand || (p.folded && !mine && !peek && view.rules.foldedCards === 'hide')) return [];
+    const visible = p.choosing ? (mine || peek ? p.pending : [null, null]) : [p.hole, ...p.up];
     const dealt = view.players.filter(o => o.inHand).length;
     const order = (seat + view.players.length - view.dealer - 1) % view.players.length;
     const reveal = view.result?.revealOrder.indexOf(p.id) ?? -1;
     const extra = finalDealCards(view);
-    const flipAt = turn && reveal >= 0 && !mine ? turn.startedAt + (extra ? SH_TIMING.dealLeadMs + extra * SH_TIMING.dealCardMs : 0) + reveal * SH_TIMING.revealStepMs : null;
+    const flipAt = turn && reveal >= 0 && !mine && !peek ? turn.startedAt + (extra ? SH_TIMING.dealLeadMs + extra * SH_TIMING.dealCardMs : 0) + reveal * SH_TIMING.revealStepMs : null;
     const intro = introMsOf(view);
     return visible.map((card, i) => {
         const deal = intro > 0 && (view.street === 1 ? !view.rules.chooseUp || view.phase === 'choose' : i === view.street);
@@ -65,7 +71,7 @@ function cardsFor(view: ShowHandGameState, p: ShowHandPlayer, seat: number, turn
     });
 }
 
-function Seat({ view, index, position, turn, status, mine, choose }: {
+function Seat({ view, index, position, turn, status, mine, choose, peek = false, next = null }: {
     view: ShowHandGameState;
     index: number;
     position: ShSeatPos;
@@ -73,6 +79,10 @@ function Seat({ view, index, position, turn, status, mine, choose }: {
     status: ShSeatStatus;
     mine: boolean;
     choose?: (id: string) => void;
+    /** 貓哥透視：這家的底牌翻開（view 是原始牌局） */
+    peek?: boolean;
+    /** 貓哥透視：下一輪會發到的牌 */
+    next?: ShowHandCard | null;
 }) {
     const p = view.players[index];
     const bottom = position === 'bottom';
@@ -82,8 +92,8 @@ function Seat({ view, index, position, turn, status, mine, choose }: {
     const winner = view.result?.winner === p.id;
     const active = !!turn?.actors.includes(p.id);
     const hand = view.result?.seats.find(r => r.playerId === p.id)?.hand ||
-        (mine ? ownHandText(view, p.id) : upCardsText(view, p.id));
-    const cards = cardsFor(view, p, index, turn, mine);
+        (mine ? ownHandText(view, p.id) : peek ? peekHandText(view, p.id) : upCardsText(view, p.id));
+    const cards = cardsFor(view, p, index, turn, mine, peek);
     return (
         <Fragment>
             <div className="absolute z-10" data-zone={`seat-${position}`} style={{ left: x - 104, top: y }}>
@@ -94,8 +104,16 @@ function Seat({ view, index, position, turn, status, mine, choose }: {
             </div>
             <div className="absolute flex flex-col items-center" data-zone={`cards-${position}`}
                 style={{ left: cx, top: bottom ? 449 : y + 82, transform: 'translateX(-50%)' }}>
-                <PodCards cards={cards} size={bottom ? 'lg' : 'md'} step={bottom ? 6 : -19}
-                    dim={p.folded} from={[640 - cx, 296 - cy]} ownHole={mine} interactive={!!choose} onPick={choose} />
+                <div className="flex items-end gap-2">
+                    <PodCards cards={cards} size={bottom ? 'lg' : 'md'} step={bottom ? 6 : -19}
+                        dim={p.folded} from={[640 - cx, 296 - cy]} ownHole={mine || peek} interactive={!!choose} onPick={choose} />
+                    {next && (
+                        <div className="sh-peek-next cat-peeked" data-peek-next={next.id} title="貓哥透視：下一輪會發到這張">
+                            <ShCard card={next} size={bottom ? 'md' : 'sm'} />
+                            <span className="cat-peek-tag">下一張</span>
+                        </div>
+                    )}
+                </div>
                 {!!cards.length && <div className={`sh-hand-text ${winner ? 'is-win' : ''}`}>{hand}</div>}
             </div>
             <div data-zone={`bet-${position}`} className="absolute" style={{ left: bx, top: by, transform: 'translate(-50%, -50%)' }}>
@@ -135,6 +153,10 @@ function Table(props: ShowHandGameProps) {
     const [resultHand, setResultHand] = useState<number | null>(null);
 
     const view = useMemo(() => viewFor(state, viewer), [state, viewer]);
+    // 貓哥透視（人馬王）：座位用原始牌局畫（別人的底牌翻開），再標出下一輪會發到的牌
+    const cat = useCatPeek(userId);
+    const shown = useMemo(() => (cat.on ? { ...view, players: state.players } : view), [cat.on, view, state.players]);
+    const nextCards = useMemo(() => (cat.on ? peekNextCards(state) : null), [cat.on, state]);
     const { rules, players, handNo, street, result, matchOver } = view;
     const me = viewer ? players[seat] : null;
     const myTurn = !!me && !!turn?.actors.includes(me.id);
@@ -224,6 +246,7 @@ function Table(props: ShowHandGameProps) {
                     <button className="mj-icon-btn" onClick={() => matchOver ? exit() : setModal('exit')}><DoorOpen size={18} />離開</button>
                     <button className="mj-icon-btn" onClick={() => setModal('rules')}><BookOpen size={18} />規則</button>
                     <button className="mj-icon-btn" aria-pressed={modal === 'log'} onClick={() => setModal(modal === 'log' ? null : 'log')}><History size={18} />紀錄</button>
+                    <CatBadge peek={cat} />
                     {modal === 'log' && <div className="absolute top-[54px] left-0"><ShLog state={view} onClose={() => setModal(null)} /></div>}
                 </div>
                 <div className="absolute right-[20px] top-[18px] flex gap-2 z-30" data-zone="controls-right">
@@ -240,7 +263,8 @@ function Table(props: ShowHandGameProps) {
                         onClick={() => send(actions.setAuto(!me.auto))}><Hand size={18} />{me.auto ? '取消託管' : '託管'}</button>}
                 </div>
                 {players.map((p, i) => (
-                    <Seat key={p.id} view={view} index={i} position={SEAT_ORDER[n][(i - startSeat + n) % n]}
+                    <Seat key={p.id} view={shown} index={i} position={SEAT_ORDER[n][(i - startSeat + n) % n]}
+                        peek={cat.on && viewer !== p.id} next={nextCards?.get(p.id) ?? null}
                         turn={turn} status={seatStatus(p, presentIds, awayIds)} mine={viewer === p.id}
                         choose={choosing && viewer === p.id && !busy ? id => send(actions.choose(id)) : undefined} />
                 ))}

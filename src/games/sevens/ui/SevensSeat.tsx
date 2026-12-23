@@ -74,10 +74,40 @@ export const SeatPanel = React.memo(function SeatPanel({ seat, pos, isMe, timer,
 interface OpponentCardsProps {
     count: number;
     dealing: boolean;
+    /** 貓哥透視：這家的手牌和蓋牌（只有人馬王的畫面）；inline 是蓋牌排在手牌右邊（上家位置沒有往下的空間） */
+    peek?: { hand: Card[]; covered: Card[]; inline: boolean } | null;
+}
+
+/** 貓哥透視：別家的手牌與蓋牌翻開，蓋牌另外標出點數 */
+function PeekCards({ hand, covered, inline }: { hand: Card[]; covered: Card[]; inline: boolean }) {
+    const cards = sortCards(hand);
+    const cov = sortCards(covered);
+    if (!cards.length && !cov.length) return null;
+    return (
+        <div className={`cat-peeked flex ${inline ? 'items-center gap-3' : 'flex-col items-start gap-1'}`} data-peek={cards.length}>
+            {cards.length > 0 && (
+                <div className="relative flex items-center" style={{ height: 46 }}>
+                    {cards.map((c, i) => <SevensCard key={c.id} card={c} size="xs" style={{ marginLeft: i === 0 ? 0 : -16 }} />)}
+                    <span className="absolute -top-2 -right-3 min-w-[26px] h-[26px] px-1.5 rounded-full grid place-items-center text-[14px] font-black border-2 shadow bg-[#13283c] border-[#e9c46a] text-[#ffe7a8]">
+                        {cards.length}
+                    </span>
+                </div>
+            )}
+            {cov.length > 0 && (
+                <div className="flex items-center gap-1.5" data-peek-covered={cov.length}>
+                    <span className="cat-peek-tag">蓋 {pointsOf(cov)} 點</span>
+                    <div className="flex" style={{ height: 42 }}>
+                        {cov.map((c, i) => <SevensCard key={c.id} card={c} size="xs" style={{ marginLeft: i === 0 ? 0 : -16, opacity: 0.85 }} />)}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
 }
 
 /** 別家手上的牌：一疊牌背加上張數 */
-export const OpponentCards = React.memo(function OpponentCards({ count, dealing }: OpponentCardsProps) {
+export const OpponentCards = React.memo(function OpponentCards({ count, dealing, peek }: OpponentCardsProps) {
+    if (peek) return <PeekCards {...peek} />;
     if (count === 0) return null;
     const step = count > 13 ? 5 : 6;
     return (

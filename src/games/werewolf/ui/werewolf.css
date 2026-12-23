@@ -227,6 +227,8 @@
         .ww-title span {font-size:12px}
         .ww-tools .btn {min-height:36px;padding:4px 9px;font-size:13px;gap:4px}
         .ww-tools .icon-btn {width:36px}
+        .ww-tools .cat-badge {width:36px;height:36px}
+        .ww-tools .cat-face {width:33px;height:33px}
         .ww-main {grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:8px;padding:8px 10px 10px}
         .ww-seats {gap:4px;max-height:36dvh}
         .ww-seats:first-child {grid-column:1;grid-row:1}
@@ -260,3 +262,6 @@
         .ww-result-role .ww-art {width:22px;height:22px}
     }
 }
+
+/* 貓哥透視：即時看到誰投給誰 */
+.club.ww-root .ww-tags .t-peekvote {color:#b9fbff;border-color:#4fd9e888;background:#06343d99}

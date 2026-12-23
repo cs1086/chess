@@ -137,6 +137,19 @@
   background: radial-gradient(circle, rgba(240, 200, 120, 0.8) 0 18%, transparent 24%);
   box-shadow: 0 1px 0 rgba(20, 8, 0, 0.45);
 }
+/* 貓哥透視：暗子的背面淡淡浮出棋名（只有人馬王的畫面） */
+.dc-back.has-peek::after { display: none; }
+.dc-peek {
+  position: relative;
+  font-family: 'Kaiti TC', 'BiauKai', 'DFKai-SB', 'STKaiti', 'KaiTi', 'Noto Serif TC', serif;
+  font-size: 31px;
+  font-weight: 900;
+  line-height: 1;
+  opacity: 0.82;
+  text-shadow: 0 0 6px rgba(79, 232, 255, 0.7), 0 1px 0 rgba(0, 0, 0, 0.7);
+}
+.dc-peek.is-red { color: #ff8f7f; }
+.dc-peek.is-black { color: #eef6fa; }
 .dc-back-flat {
   position: relative;
   transform: none;

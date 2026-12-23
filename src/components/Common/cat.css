@@ -1,0 +1,129 @@
+/* 貓哥按鈕（所有遊戲共用） */
+.cat-badge {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid #ffd27a;
+  background: radial-gradient(circle at 50% 32%, #fff3d6 0%, #ffd892 58%, #eaa24c 100%);
+  box-shadow: 0 2px 4px #0006, inset 0 1px 0 #fffa;
+  cursor: pointer;
+  transition: transform .12s, box-shadow .2s, border-color .2s;
+  -webkit-tap-highlight-color: transparent;
+}
+.cat-badge:hover { transform: translateY(-1px) scale(1.05); }
+.cat-badge:active { transform: scale(.94); }
+.cat-badge:focus-visible { outline: 3px solid #ffe08a; outline-offset: 2px; }
+.cat-badge.is-peek {
+  border-color: #7cf4ff;
+  background: radial-gradient(circle at 50% 32%, #e9fdff 0%, #ffd892 58%, #eaa24c 100%);
+  box-shadow: 0 0 0 2px #0b3f4a, 0 0 14px #4fe8ffa0, inset 0 1px 0 #fffa;
+}
+.cat-face {
+  width: 38px;
+  height: 38px;
+  overflow: visible;
+  transform-origin: 50% 85%;
+  pointer-events: none;
+}
+.cat-face.is-wiggle { animation: cat-wiggle .62s ease-in-out; }
+@keyframes cat-wiggle {
+  0%, 100% { transform: rotate(0); }
+  18% { transform: rotate(-15deg) scale(1.08); }
+  42% { transform: rotate(12deg) scale(1.08); }
+  66% { transform: rotate(-6deg); }
+  84% { transform: rotate(3deg); }
+}
+.cat-eyes { animation: cat-glow 1.4s ease-in-out infinite alternate; }
+@keyframes cat-glow { from { opacity: .7; } to { opacity: 1; } }
+
+.cat-say {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 90;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: #fffaf0;
+  color: #4a2a10;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.35;
+  letter-spacing: .04em;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px #0007;
+  pointer-events: none;
+  animation: cat-say 1.6s ease forwards;
+}
+.cat-say::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border-radius: 2px;
+  transform: translateX(-50%) rotate(45deg);
+}
+@keyframes cat-say {
+  0% { opacity: 0; transform: translateY(-4px) scale(.85); }
+  12% { opacity: 1; transform: none; }
+  78% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* 透視看到的牌：淡淡的青色光暈，和正常翻開的牌分得出來 */
+.cat-peeked { filter: drop-shadow(0 0 3px #4fe8ffb0); }
+.cat-peek-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #06343dcc;
+  border: 1px solid #7cf4ff99;
+  color: #b9fbff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-face.is-wiggle, .cat-eyes, .cat-say { animation: none; }
+}
+
+/* 貓哥提示：棋盤上的建議走法 */
+.cat-hint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 40;
+  overflow: visible;
+  pointer-events: none;
+}
+.cat-hint-from { fill: none; stroke: #5ff2ff; stroke-width: 3; stroke-dasharray: 7 5; }
+.cat-hint-shadow { fill: #062a33; stroke: #062a33; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; opacity: .45; }
+.cat-hint-arrow { fill: #7cf4ff; stroke: #7cf4ff; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; opacity: .92; }
+.cat-hint-to {
+  fill: rgba(95, 242, 255, .2);
+  stroke: #7cf4ff;
+  stroke-width: 3.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cat-hint-pulse 1.2s ease-in-out infinite;
+}
+@keyframes cat-hint-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.12); opacity: .7; }
+}
+.cat-note { color: #8ff6ff !important; font-weight: 800; }
+@media (prefers-reduced-motion: reduce) {
+  .cat-hint-to { animation: none; }
+}

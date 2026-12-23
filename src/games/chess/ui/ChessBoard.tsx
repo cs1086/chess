@@ -8,6 +8,7 @@ import { isTypingTarget, keyboardFocusedControl, releaseButtonFocus } from '../.
 import { ChessPiece } from './ChessPieces';
 import { kindOf } from './pieceKind';
 import { BOARD, CELL, PAD, PIECE, squareFromPoint, squareXY } from './geometry';
+import { CatHintMark } from '../../common/ui/CatHintMark';
 
 /** 升變的選項（由底線往內排） */
 const PROMO_ORDER = [QUEEN, KNIGHT, ROOK, BISHOP];
@@ -23,6 +24,8 @@ interface ChessBoardProps {
     movable: number;
     onMove: (m: Move) => void;
     onIllegal: (reason: string) => void;
+    /** 貓哥提示的一步 */
+    hint?: Move | null;
 }
 
 interface Drag {
@@ -118,7 +121,7 @@ const BoardArt = React.memo(function BoardArt({ flipped }: { flipped: boolean })
     );
 });
 
-export function ChessBoard({ position, start, history, flipped, movable, onMove, onIllegal }: ChessBoardProps) {
+export function ChessBoard({ position, start, history, flipped, movable, onMove, onIllegal, hint }: ChessBoardProps) {
     const layer = useRef<HTMLDivElement>(null);
     const key = useMemo(() => position.board.join(','), [position]);
     // 選取跟著盤面：盤面一變（對手走了、悔棋）選取自動失效
@@ -432,6 +435,7 @@ export function ChessBoard({ position, start, history, flipped, movable, onMove,
                 {cursor.shown && movable >= 0 && mark(cursor.sq, 'cb-cursor', 'cursor')}
                 {promoMenu}
             </div>
+            {hint && <CatHintMark width={BOARD} height={BOARD} from={squareXY(hint.from, flipped)} to={squareXY(hint.to, flipped)} r={31} />}
         </div>
     );
 }

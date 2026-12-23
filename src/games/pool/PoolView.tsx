@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Crosshair, Eye, Flag, Move, UsersRound, Volume2, VolumeX, Zap } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Crosshair, Eye, Flag, Move, Sparkles, UsersRound, Volume2, VolumeX, Zap } from 'lucide-react';
 import { Modal } from '../../components/Common/Club';
+import { CatBadge } from '../../components/Common/CatBadge';
+import { useCatPeek } from '../../components/Common/catPeek';
 import { isMuted, setMuted, unlockAudio } from '../../utils/gameAudio';
 import { groupOf, onEight, type PoolState } from './game';
 import { canPlace, guide, H, R, W, type Ball, type Point } from './physics';
 import { disconnectGrace, readAim, type Action, type Aim } from './match';
 import { PoolTable, PoolBall } from './PoolTable';
 import { usePlayback } from './playback';
-import { poolBot } from './bot';
+import { poolBot, type Shot as BotShot } from './bot';
 import './pool.css';
 
 interface Props {
@@ -26,6 +28,8 @@ interface Props {
     exit: () => void;
     back: () => void;
     switchMode?: () => void;
+    /** 登入的玩家（人馬王點貓哥可以開提示）；單機練習沒有 */
+    userId?: string;
 }
 
 function Score({s, index, active, seat, balls, offline}: {
@@ -72,6 +76,9 @@ export function PoolView(props: Props) {
     const myTurn = turn === seat && !rolling && !ended;
     const current = s.players[turn].name;
     const controls = connected && myTurn && !busy;
+    const cat = useCatPeek(props.userId);
+    // 貓哥提示：輪到人馬王時，用電腦的出桿規劃（不加瞄準誤差）建議這一桿
+    const hint = useMemo(() => (cat.on && myTurn && s.status === 'playing' ? poolBot(s, true) : null), [cat.on, myTurn, s]);
     const title = ended ? '本局結束' : rolling ? '球滾動中' : myTurn && local !== 'duo'
         ? s.inHand ? '你的自由球' : s.breakShot ? '輪到你開球' : '輪到你擊球'
         : current + (s.breakShot ? ' 開球' : ' 擊球');
@@ -120,6 +127,7 @@ export function PoolView(props: Props) {
             <button onClick={leave} className="pool-tool"><ArrowLeft/>{watching ? '離開觀戰' : '離開'}</button>
             <h1><PoolBall id={8}/>美式撞球</h1>
             <div className="pool-tools">
+                <CatBadge peek={cat} mode="hint" />
                 {local ? <button className="pool-tool" onClick={changeMode}><UsersRound/>{local === 'duo' ? '改打電腦' : '同機雙人'}</button> :
                     <span className="pool-audience"><Eye/>{watching ? '觀戰中' : spectators + ' 人觀戰'}</span>}
                 <button className="pool-tool" aria-label="規則" onClick={() => show('help')}><BookOpen/><span>規則</span></button>
@@ -141,7 +149,7 @@ export function PoolView(props: Props) {
         </div>
         <Shot key={s.shot} gameId={props.gameId} state={s} balls={balls} portrait={portrait} enabled={controls} myTurn={myTurn}
             remote={props.remote} preview={props.preview} rolling={rolling} watching={watching} busy={busy}
-            shoot={aim => act({type:'shoot',shot:s.shot,aim})} />
+            hint={hint} shoot={aim => act({type:'shoot',shot:s.shot,aim})} />
         <div className="pool-meta">
             <span>{watching ? '觀戰模式 · 僅觀看' : local === 'duo' ? '同機雙人 · 輪流操作' : local ? '單機練習' : away>0 ? '對方暫時離線' : '雙人對決'}</span>
             {!watching && !local && !finished && (away >= disconnectGrace && Number.isFinite(away)
@@ -187,6 +195,8 @@ interface ShotProps {
     rolling: boolean;
     watching: boolean;
     busy: boolean;
+    /** 貓哥提示的一桿 */
+    hint: BotShot | null;
     shoot: (aim: Aim) => void;
 }
 
@@ -199,7 +209,7 @@ function restoreAim(gameId: string, state: PoolState) {
     } catch { return undefined; }
 }
 
-function Shot({gameId,state:s,balls,portrait,enabled,myTurn,remote,preview,rolling,watching,busy,shoot}: ShotProps) {
+function Shot({gameId,state:s,balls,portrait,enabled,myTurn,remote,preview,rolling,watching,busy,hint,shoot}: ShotProps) {
     const [local,setAim] = useState(() =>
         (gameId && myTurn ? restoreAim(gameId,s) : undefined) ?? remote ?? initialAim(s));
     const aim = myTurn ? local : remote ?? local;
@@ -259,7 +269,7 @@ function Shot({gameId,state:s,balls,portrait,enabled,myTurn,remote,preview,rolli
                     choose(e);
                 }} onPointerMove={choose} onLostPointerCapture={() => { drag.current=null; }}>
                 <PoolTable balls={placed} angle={angle} power={power} aiming={ready} placing={placing && !rolling}
-                    valid={valid} portrait={portrait}/>
+                    valid={valid} portrait={portrait} hint={myTurn && ready ? hint : null}/>
             </div>
         </div>
         <div className="pool-controls">
@@ -276,6 +286,10 @@ function Shot({gameId,state:s,balls,portrait,enabled,myTurn,remote,preview,rolli
                         onChange={e => setAim({...local,power:Number(e.target.value)/100})}/>
                     <output>{Math.round(power*100)}%</output>
                 </label>
+                {hint && <button className="pool-tool pool-cat-aim" disabled={!enabled} data-cat-aim
+                    title={`貓哥建議的一桿：力道 ${Math.round(hint.power*100)}%`}
+                    onClick={() => setAim({angle:hint.angle,power:hint.power,point:{...hint.point},placing:false})}>
+                    <Sparkles/>貓哥瞄準</button>}
                 <button className="btn gold pool-fire" disabled={!enabled || placing || !valid} onClick={() => shoot(local)}>
                     <Zap size={19}/>{busy ? '出桿中' : '出桿'}</button>
                 <small>{tip}</small>

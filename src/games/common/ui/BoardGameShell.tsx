@@ -21,6 +21,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { RulesDialog, type RulesTab } from './RulesDialog';
 import { useServerNow } from './useServerNow';
 import { Callouts, type Callout } from '../../../components/Mahjong/Callouts';
+import type { CatPeek } from '../../../components/Common/catPeek';
 import { isMuted, isVoiceOn, setMuted, setVoiceOn, speak } from '../../../utils/gameAudio';
 import './board.css';
 import '../../../components/Mahjong/mahjong.css';
@@ -104,6 +105,11 @@ interface ShellProps<S extends AnyBoardState> extends BoardGameProps<S> {
     sidePanel?: (ctx: ShellContext<S>) => ReactNode;
     /** 現在不是輪流走棋的階段（例如陸軍棋雙方同時佈陣）：不標示輪到誰 */
     noTurn?: boolean;
+    /** 貓哥作弊（人馬王）：暗棋、陸軍棋是透視；象棋、西洋棋、五子棋、圍棋是電腦提示 */
+    peek?: CatPeek;
+    catMode?: 'peek' | 'hint';
+    /** 貓哥提示的文字（狀態區顯示） */
+    catNote?: string | null;
 }
 
 const CALL_POINTS: Record<'bottom' | 'top' | 'left' | 'right' | 'center', [number, number]> = {
@@ -260,6 +266,7 @@ export function BoardGameShell<S extends AnyBoardState>(props: ShellProps<S>) {
             {sv.sub && <div className={`bg-status-sub ${sv.warn ? 'bg-status-warn' : ''}`}>{sv.sub}</div>}
             {sv.counter && <div className="bg-status-counter">{sv.counter}</div>}
             {sv.hints?.map(h => <div key={h} className="bg-status-sub text-[#ffcf8a]">{h}</div>)}
+            {props.catNote && <div className="bg-status-sub cat-note" data-cat-note>{props.catNote}</div>}
             {sv.extra}
             {notice && <div key={notice.id} className="bg-notice mj-pop" role="alert">{notice.text}</div>}
             {!playing && resultHidden && (
@@ -394,6 +401,8 @@ export function BoardGameShell<S extends AnyBoardState>(props: ShellProps<S>) {
             }}
             onExit={exit}
             onRules={() => setShowRules(true)}
+            peek={props.peek}
+            catMode={props.catMode}
             overlays={
                 <>
                     {result}

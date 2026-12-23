@@ -74,10 +74,12 @@ interface OpponentCardsProps {
     /** 一局結束：牌翻開 */
     reveal: boolean;
     dealing: boolean;
+    /** 貓哥透視：牌面朝上、保留張數（只有人馬王的畫面） */
+    peek?: boolean;
 }
 
 /** 別家手上的牌：一疊牌背加上張數；一局結束時翻開 */
-export const OpponentCards = React.memo(function OpponentCards({ cards, reveal, dealing }: OpponentCardsProps) {
+export const OpponentCards = React.memo(function OpponentCards({ cards, reveal, dealing, peek }: OpponentCardsProps) {
     const n = cards.length;
     if (n === 0) return null;
     if (reveal) {
@@ -91,14 +93,14 @@ export const OpponentCards = React.memo(function OpponentCards({ cards, reveal, 
     }
     const step = n > 13 ? 5 : 6;
     return (
-        <div className="relative flex items-center" style={{ height: 46 }}>
+        <div className={`relative flex items-center ${peek ? 'cat-peeked' : ''}`} style={{ height: 46 }} data-peek={peek ? n : undefined}>
             {cards.map((c, i) => (
                 <PlayingCard
                     key={c.id}
-                    card={null}
+                    card={peek ? c : null}
                     size="xs"
                     className={dealing ? 'bt-deal-in' : undefined}
-                    style={{ marginLeft: i === 0 ? 0 : step - 30, ...(dealing ? { animationDelay: `${300 + i * 45}ms` } : {}) }}
+                    style={{ marginLeft: i === 0 ? 0 : peek ? -16 : step - 30, ...(dealing ? { animationDelay: `${300 + i * 45}ms` } : {}) }}
                 />
             ))}
             <span

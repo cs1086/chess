@@ -6,7 +6,10 @@ import { BoardGameShell, type BoardGameProps, type ShellContext, type StatusView
 import { seatInfo } from '../../common/ui/seat';
 import { speak } from '../../../utils/gameAudio';
 import { BLACK, RED, parseFen, pieceCode, KING } from '../board';
-import { spokenNotation } from '../notation';
+import { notate, spokenNotation } from '../notation';
+import { thinkXiangqi } from '../aiClient';
+import { useCatPeek } from '../../../components/Common/catPeek';
+import { CAT_STUCK, useCatHint } from '../../common/ui/useCatHint';
 import { xiangqiModule } from '../module';
 import { END_TEXT, NO_CAPTURE_LIMIT, capturedPieces, playXiangqi, quietCount, sortPieces, xqContext, type XqState } from '../game';
 import { bannedMoves, bannedReason, repetitionNotice } from '../repetition';
@@ -19,7 +22,8 @@ const sideName = (side: number) => SIDE_NAME[side] ?? '';
 
 export function XiangqiGame(props: BoardGameProps<XqState>) {
     const { state, room, userId } = props;
-    const { mySide, spectating, playing } = seatInfo(state, room, userId);
+    const { mySide, spectating, playing, myTurn } = seatInfo(state, room, userId);
+    const cat = useCatPeek(userId);
 
     const [spectatorFlip, setSpectatorFlip] = useState(false);
     const flipped = spectating ? spectatorFlip : mySide === BLACK;
@@ -36,6 +40,10 @@ export function XiangqiGame(props: BoardGameProps<XqState>) {
         return { banned: map, notice: repetitionNotice(ctx) };
     }, [state]);
     const inCheck = !!state.history[state.history.length - 1]?.c;
+    // 貓哥提示：電腦用最高棋力替我想一步
+    const hint = useCatHint(cat.on && myTurn, `${props.gameId}:${state.history.length}:${state.pos.fen}`,
+        () => thinkXiangqi(state.pos.start, state.history.map(m => [m.f, m.t] as [number, number]), 3));
+    const catNote = !cat.on || !myTurn ? null : hint.move ? `貓哥建議：${notate(position, hint.move)}` : hint.thinking ? '貓哥思考中…' : CAT_STUCK;
 
     // 走棋：喊將軍、絕殺，語音報棋
     const onEvent = useCallback((e: BoardEvent, ctx: ShellContext<XqState>, last: boolean) => {
@@ -71,6 +79,9 @@ export function XiangqiGame(props: BoardGameProps<XqState>) {
             {...props}
             module={xiangqiModule}
             title="象棋"
+            peek={cat}
+            catMode="hint"
+            catNote={catNote}
             rules={XIANGQI_RULES}
             sideName={sideName}
             bottomSide={flipped ? BLACK : RED}
@@ -98,6 +109,7 @@ export function XiangqiGame(props: BoardGameProps<XqState>) {
                         flipped={flipped}
                         movable={ctx.myTurn && !ctx.busy ? mySide : -1}
                         banned={ctx.myTurn ? banned : undefined}
+                        hint={hint.move}
                         onMove={(from, to) => ctx.run(ctx.actions.move((s, side, t) => playXiangqi(s, side, from, to, t)))}
                         onIllegal={ctx.flash}
                     />

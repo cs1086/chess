@@ -7,11 +7,13 @@ import { MoveList } from '../../common/ui/MoveList';
 import { seatInfo } from '../../common/ui/seat';
 import { formatClock } from '../../common/ui/format';
 import { speak } from '../../../utils/gameAudio';
-import { BLACK, COLOR_NAME, COLOR_SHORT, PASS, emptyBoard, firstColor, type Stone } from '../rules';
+import { BLACK, COLOR_NAME, COLOR_SHORT, PASS, emptyBoard, firstColor, pointName, type Stone } from '../rules';
 import { koPoint, moveNumbers, moveProblem, scoringRound } from '../position';
 import { deadKey, fillableDame, quarterText, scoreArea, scoreLines } from '../scoring';
 import { sealPoints, type DeadEstimate } from '../estimate';
-import { estimateDeadAsync } from '../aiClient';
+import { estimateDeadAsync, thinkGoAsync } from '../aiClient';
+import { useCatPeek } from '../../../components/Common/catPeek';
+import { CAT_STUCK, useCatHint } from '../../common/ui/useCatHint';
 import { toSgf } from '../sgf';
 import { goModule } from '../module';
 import {
@@ -65,9 +67,17 @@ export function GoGame(props: BoardGameProps<GoState>) {
     const { state, room, userId } = props;
     const gp = state.pos;
     const n = gp.size;
-    const { mySide, spectating, playing } = seatInfo(state, room, userId);
+    const { mySide, spectating, playing, myTurn } = seatInfo(state, room, userId);
     const myColor: Stone | 0 = mySide >= 0 ? colorOfSeat(gp, mySide) : 0;
     const position = positionOf(state);
+    const cat = useCatPeek(userId);
+    // 貓哥提示：對局中輪到我時，電腦用最高棋力（勝率最高的一手）替我找落點
+    const hintOn = cat.on && myTurn && gp.phase === 'play';
+    const hint = useCatHint(hintOn, `${props.gameId}:${state.history.length}:${state.history[state.history.length - 1]?.p ?? ''}`,
+        () => thinkGoAsync({ size: gp.size, handicap: gp.handicap, moves: state.history.map(m => m.p), resumes: gp.resumes, komi: gp.komi, level: 3 }));
+    const hintPoint = hint.move ? hint.move.move : null;
+    const catNote = !hintOn ? null : !hint.move ? (hint.thinking ? '貓哥思考中…' : CAT_STUCK)
+        : `貓哥建議：${hint.move.move === PASS ? '虛手' : pointName(gp.size, hint.move.move)}（勝率約 ${Math.round(hint.move.winrate * 100)}%）`;
     const board = position?.board ?? emptyBoard(n);
     const scoring = playing && gp.phase === 'scoring';
     const endedByScore = state.status === 'ended' && state.end?.reason === 'score';
@@ -405,6 +415,9 @@ export function GoGame(props: BoardGameProps<GoState>) {
             {...props}
             module={goModule}
             title="圍棋"
+            peek={cat}
+            catMode="hint"
+            catNote={catNote}
             rules={GO_RULES}
             sideName={sideName}
             bottomSide={spectating ? gp.black : mySide}
@@ -446,6 +459,7 @@ export function GoGame(props: BoardGameProps<GoState>) {
                         onPick={p => ctx.run(ctx.actions.move((s, side, now) => playGo(s, side, p, now)))}
                         onMark={p => ctx.run(ctx.actions.act((s, side, now) => toggleGoDead(s, side, p, now)))}
                         onIllegal={ctx.flash}
+                        hint={hintPoint}
                     />
                 </div>
             )}

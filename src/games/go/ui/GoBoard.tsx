@@ -5,6 +5,7 @@ import { playBoardSound } from '../../common/boardSound';
 import { keyboardFocusedControl, releaseButtonFocus, isTypingTarget } from '../../common/ui/boardKeys';
 import { GoBoardSvg } from './GoBoardSvg';
 import { BOARD, gridOf, pointAt, pointXY } from './geometry';
+import { CatHintMark } from '../../common/ui/CatHintMark';
 
 /** 點棋盤要做什麼：落子、數子階段標記死子；none 是不能動 */
 export type GoPickMode = 'place' | 'mark' | 'none';
@@ -37,6 +38,8 @@ interface GoBoardProps {
     /** 數子階段點棋子：force 是長按或 Shift＋點擊（可以把確定活棋標成死子） */
     onMark?: (p: number, force: boolean) => void;
     onIllegal: (reason: string) => void;
+    /** 貓哥提示的落點 */
+    hint?: number | null;
 }
 
 const LONG_PRESS_MS = 550;
@@ -249,6 +252,9 @@ export function GoBoard(props: GoBoardProps) {
                 {cursorP !== null && <div className="go-coord">{pointName(n, cursorP)}</div>}
                 {nope && <div key={`n${nope.k}`} className="go-mark go-nope" style={at(nope.p)} />}
             </div>
+            {props.hint !== undefined && props.hint !== null && props.hint >= 0 && props.hint < n * n && (
+                <CatHintMark width={BOARD} height={BOARD} to={pointXY(g, props.hint)} r={g.stone / 2 + 3} />
+            )}
         </div>
     );
 }

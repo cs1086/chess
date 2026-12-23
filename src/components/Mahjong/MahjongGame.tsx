@@ -17,7 +17,9 @@ import { MahjongRules } from './MahjongRules';
 import { LeaveDialog } from './LeaveDialog';
 import { MahjongTile } from './MahjongTile';
 import { MyHand } from './MyHand';
-import { FitBox, Flowers, Melds, OpponentHand, River, SeatPanel } from './TableParts';
+import { FitBox, Flowers, Melds, OpponentHand, River, SeatPanel, WallPeek } from './TableParts';
+import { CatBadge } from '../Common/CatBadge';
+import { useCatPeek } from '../Common/catPeek';
 import { CALLOUT_POINTS, formatScore, type SeatPos, type SeatTimer } from './tableLayout';
 import './mahjong.css';
 
@@ -93,6 +95,9 @@ const EVENT_STYLE: Partial<Record<MahjongEvent['type'], { text: string; tone: Ca
 export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, timed, presentIds, awayIds, onLeave, onRestart, onBackToRoom }) => {
     const { turn, actions } = useMahjongController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, timed, presentIds, awayIds });
     const { stageStyle, portrait } = useStageScale();
+    // 貓哥透視（人馬王）：別家的手牌、暗槓翻開，右上角列出牌牆接下來的牌
+    const cat = useCatPeek(userId);
+    const peek = cat.on;
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
     const closeExit = useCallback(() => setConfirmExit(false), []);
@@ -219,6 +224,12 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
         <div className="mj-root fixed inset-0 bg-[#07110c] overflow-hidden" onPointerDown={unlockAudio}>
             <div data-portrait={portrait || undefined} className="mj-stage mj-felt" style={stageStyle}>
                 <div className="table-label absolute left-[26px] top-[20px]">台灣麻將<small>{state.players.length} 人桌</small></div>
+                <div data-zone="cat" className="absolute z-30" style={{ left: 200, top: 10 }}><CatBadge peek={cat} /></div>
+                {peek && playing && (
+                    <div data-zone="wall-peek" className="absolute z-20" style={{ right: 22, top: 106 }}>
+                        <WallPeek wall={state.wall ?? []} />
+                    </div>
+                )}
                 {/* 左上角：功能鍵 */}
                 <div data-zone="controls" className="absolute left-[18px] top-[56px] flex flex-col gap-2 z-30">
                     <button className="mj-icon-btn" onClick={exit} title="離開牌局"><DoorOpen size={18} />離開</button>
@@ -255,18 +266,18 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                     const hasDrawn = playing && state.currentTurn === p.id && getPlayerTileState(p) === 'need_discard' && !!state.lastDrawnTileId;
                     const dir = pos === 'top' ? 'row' : 'column';
                     return (
-                        <div key={`zone-${p.id}`} data-zone={`rack-${pos}`} className="absolute" style={ZONE_AT[pos]}>
+                        <div key={`zone-${p.id}`} data-zone={`rack-${pos}`} data-peek={peek && !ended ? p.hand.length : undefined} className={`absolute ${peek && !ended ? 'cat-peeked' : ''}`} style={ZONE_AT[pos]}>
                             <FitBox zone={`hand-${pos}`} maxW={pos === 'top' ? TOP_MAX_W : undefined} maxH={pos === 'top' ? undefined : SIDE_MAX_H} origin="top center">
                                 <div className="flex items-center gap-3" style={{ flexDirection: dir }}>
                                     {pos === 'left' ? (
                                         <>
-                                            <OpponentHand hand={p.hand} pos={pos} reveal={ended} hasDrawn={hasDrawn} dealing={dealing} />
-                                            <Melds melds={p.melds || []} pos={pos} size="xs" isOwner={false} reveal={ended} focusKind={focusKind} />
+                                            <OpponentHand hand={p.hand} pos={pos} reveal={ended || peek} hasDrawn={hasDrawn} dealing={dealing} />
+                                            <Melds melds={p.melds || []} pos={pos} size="xs" isOwner={false} reveal={ended || peek} focusKind={focusKind} />
                                         </>
                                     ) : (
                                         <>
-                                            <Melds melds={p.melds || []} pos={pos} size={pos === 'top' ? 'sm' : 'xs'} isOwner={false} reveal={ended} focusKind={focusKind} />
-                                            <OpponentHand hand={p.hand} pos={pos} reveal={ended} hasDrawn={hasDrawn} dealing={dealing} />
+                                            <Melds melds={p.melds || []} pos={pos} size={pos === 'top' ? 'sm' : 'xs'} isOwner={false} reveal={ended || peek} focusKind={focusKind} />
+                                            <OpponentHand hand={p.hand} pos={pos} reveal={ended || peek} hasDrawn={hasDrawn} dealing={dealing} />
                                         </>
                                     )}
                                 </div>
@@ -307,8 +318,8 @@ export const MahjongGame: React.FC<MahjongGameProps> = ({ state, gameId, roomId,
                         />
                     ) : (
                         <div className="flex items-end gap-6">
-                            <OpponentHand hand={state.players[0].hand} pos="bottom" reveal={ended} hasDrawn={false} size="lg" dealing={dealing} />
-                            <Melds melds={state.players[0].melds || []} pos="bottom" size="md" isOwner={false} reveal={ended} />
+                            <OpponentHand hand={state.players[0].hand} pos="bottom" reveal={ended || peek} hasDrawn={false} size="lg" dealing={dealing} />
+                            <Melds melds={state.players[0].melds || []} pos="bottom" size="md" isOwner={false} reveal={ended || peek} />
                         </div>
                     )}
                 </div>

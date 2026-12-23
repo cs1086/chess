@@ -14,6 +14,8 @@ import { RoleArt } from './RoleArt';
 import { playWwSound } from './sound';
 import { useWerewolfVoice } from './useWerewolfVoice';
 import type { VoiceMesh, VoiceStatus } from './voice';
+import { CatBadge } from '../../../components/Common/CatBadge';
+import { useCatPeek } from '../../../components/Common/catPeek';
 import './werewolf.css';
 
 interface WerewolfGameProps {
@@ -74,6 +76,11 @@ function Table(props: WerewolfGameProps) {
         state: s, gameId, roomId, hostId, userId: viewer, connected, serverOffset: props.serverOffset ?? 0, presentIds, awayIds,
     });
     const kind = viewerKind(s, viewer);
+    // 貓哥透視（人馬王）：活著也用上帝視角看身分、夜晚行動、狼人和出局者頻道、即時投票；
+    // 只改這台瀏覽器的畫面，能做的動作和發言頻道不變
+    const cat = useCatPeek(userId);
+    const eye = cat.on ? undefined : viewer;
+    const seeKind: WwViewer = cat.on ? 'god' : kind;
     const [pick, setPickState] = useState({ key: '', id: '' });
     const picked = pick.key === turn?.key ? pick.id : '';
     const setPick = (id: string) => setPickState({ key: turn?.key ?? '', id });
@@ -132,8 +139,8 @@ function Table(props: WerewolfGameProps) {
         if (myTurn) playWwSound('turn');
     }, [myTurn, turnKey]);
 
-    const items = useMemo(() => timeline(s, chat, viewer), [s, chat, viewer]);
-    const marks = useMemo(() => checkMarks(s, viewer), [s, viewer]);
+    const items = useMemo(() => timeline(s, chat, eye), [s, chat, eye]);
+    const marks = useMemo(() => checkMarks(s, eye), [s, eye]);
     const claimants = useMemo(() => seerClaimants(s), [s]);
     const half = Math.ceil(s.players.length / 2);
     const selectable = selectableFor(s, me, turn);
@@ -143,7 +150,7 @@ function Table(props: WerewolfGameProps) {
     const exit = viewer || seatedMe ? onBackToRoom : onLeave;
 
     const seat = (p: WwPlayer) => (
-        <Seat key={p.id} s={s} p={p} viewer={viewer} kind={kind} turn={turn} marks={marks} claimant={claimants.includes(p.id)}
+        <Seat key={p.id} s={s} p={p} viewer={viewer} eye={eye} peek={cat.on} kind={seeKind} turn={turn} marks={marks} claimant={claimants.includes(p.id)}
             present={presentIds.includes(p.id)} away={awayIds.includes(p.id)} selectable={selectable.includes(p.id)} selected={picked === p.id}
             talking={talking.includes(p.id)} concealed={hideRole && p.id === viewer} onPick={() => setPick(picked === p.id ? '' : p.id)} />
     );
@@ -153,6 +160,7 @@ function Table(props: WerewolfGameProps) {
             onPointerDown={() => { unlockAudio(); if (voiceStatus.blocked) voice?.resume(); }}>
             <header className="ww-top">
                 <div className="row ww-tools">
+                    <CatBadge peek={cat} />
                     <button className="btn" onClick={() => (ended ? exit() : setModal('exit'))}><DoorOpen size={17} /><span className="ww-label">離開</span></button>
                     <button className="btn" onClick={() => setModal('rules')}><BookOpen size={17} /><span className="ww-label">規則</span></button>
                     <button className="btn icon-btn" aria-label={muted ? '開啟音效' : '關閉音效'} aria-pressed={!muted}
@@ -236,13 +244,13 @@ function selectableFor(s: WwState, me: WwPlayer | undefined, turn: WwTurnView | 
     return [];
 }
 
-function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, selectable, selected, talking, concealed, onPick }: {
-    s: WwState; p: WwPlayer; viewer?: string; kind: WwViewer; turn: WwTurnView | null; marks: Map<string, boolean>; claimant: boolean;
+function Seat({ s, p, viewer, eye, peek, kind, turn, marks, claimant, present, away, selectable, selected, talking, concealed, onPick }: {
+    s: WwState; p: WwPlayer; viewer?: string; eye?: string; peek: boolean; kind: WwViewer; turn: WwTurnView | null; marks: Map<string, boolean>; claimant: boolean;
     present: boolean; away: boolean; selectable: boolean; selected: boolean; talking: boolean; concealed: boolean; onPick: () => void;
 }) {
-    // 知道這個人的身分才翻開角色圖；沒翻開的是牌背和座位號碼
-    const role = concealed ? null : knownRole(s, viewer, p);
-    const art = concealed ? null : portraitRole(s, viewer, p);
+    // 知道這個人的身分才翻開角色圖；沒翻開的是牌背和座位號碼（eye 是看的角度：貓哥透視時是上帝視角）
+    const role = concealed ? null : knownRole(s, eye, p);
+    const art = concealed ? null : portraitRole(s, eye, p);
     const mine = p.id === viewer;
     const day = s.phase !== 'night' && s.phase !== 'intro';
     const active = day && !!turn?.actors.includes(p.id) && !isVotePhase(s.phase) && s.phase !== 'sheriff_signup';
@@ -277,7 +285,9 @@ function Seat({ s, p, viewer, kind, turn, marks, claimant, present, away, select
                     {claimant && <i className="t-claim">自稱預言家</i>}
                     {election && p.signup === 'run' && <i className={p.candidate ? 't-run' : 't-quit'}>{p.candidate ? '上警' : '退水'}</i>}
                     {(s.phase === 'pk_speech' || s.phase === 'pk_vote' || s.phase === 'sheriff_pk_speech' || s.phase === 'sheriff_pk_vote') && s.targets.includes(p.id) && <i className="t-pk">PK</i>}
-                    {voting && <i className={p.vote ? 't-done' : 't-wait'}>{p.vote ? '已投票' : '投票中'}</i>}
+                    {voting && (peek && p.vote
+                        ? <i className="t-done t-peekvote" data-peek-vote={p.vote}>{p.vote === '-' ? '棄票' : `投 ${seatLabel(s, p.vote)}`}</i>
+                        : <i className={p.vote ? 't-done' : 't-wait'}>{p.vote ? '已投票' : '投票中'}</i>)}
                     {knives > 0 && <i className="t-kill">刀 ×{knives}</i>}
                     {wolfView && p.role === 'wolf' && p.alive && p.wolfPick && <i className="t-wolfpick">→ {p.wolfPick === '-' ? '空刀' : seatLabel(s, p.wolfPick)}</i>}
                     {status && <i className="t-status">{status}</i>}

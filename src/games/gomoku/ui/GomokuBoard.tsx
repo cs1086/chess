@@ -3,6 +3,7 @@ import { BLACK, DIRS, FORBIDDEN_NAME, pointName, stepFrom, type Forbidden, type 
 import { playBoardSound } from '../../common/boardSound';
 import { GomokuBoardSvg } from './GomokuBoardSvg';
 import { BOARD, gridOf, pointAt, pointXY } from './geometry';
+import { CatHintMark } from '../../common/ui/CatHintMark';
 import { keyboardFocusedControl, releaseButtonFocus } from '../../common/ui/boardKeys';
 
 /** 點棋盤要做什麼：落子、五手兩打提出打點、白方選打點；none 是不能動 */
@@ -36,6 +37,8 @@ interface GomokuBoardProps {
     problem?: (p: number) => string | null;
     onPick: (p: number) => void;
     onIllegal: (reason: string) => void;
+    /** 貓哥提示的落點 */
+    hint?: number | null;
 }
 
 /** 連線上的線段（給勝利連線、禁手連線畫線用）：同一方向連續 minLen 點以上 */
@@ -63,7 +66,7 @@ function segments(n: number, points: number[], minLen: number): [number, number]
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 export function GomokuBoard(props: GomokuBoardProps) {
-    const { n, board, numbers, last, showNumbers, mode, color, confirm, forbidden, zone, offers = [], winLine = [], foul, problem, onPick, onIllegal } = props;
+    const { n, board, numbers, last, showNumbers, mode, color, confirm, forbidden, zone, offers = [], winLine = [], foul, problem, onPick, onIllegal, hint } = props;
     const g = useMemo(() => gridOf(n), [n]);
     const layer = useRef<HTMLDivElement>(null);
     const [hover, setHover] = useState<number | null>(null);
@@ -267,6 +270,7 @@ export function GomokuBoard(props: GomokuBoardProps) {
                 )}
                 {nope && <div key={`n${nope.k}`} className="gm-mark gm-nope" style={at(nope.p)} />}
             </div>
+            {hint !== undefined && hint !== null && hint >= 0 && <CatHintMark width={BOARD} height={BOARD} to={pointXY(g, hint)} r={g.stone / 2 + 3} />}
         </div>
     );
 }

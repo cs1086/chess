@@ -16,6 +16,8 @@ import { BigTwoRules } from './BigTwoRules';
 import { CardTracker } from './CardTracker';
 import { MyCards } from './MyCards';
 import { OpponentCards, SeatPanel, ShownPlay } from './SeatParts';
+import { CatBadge } from '../Common/CatBadge';
+import { useCatPeek } from '../Common/catPeek';
 import { CALLOUT_AT, ORDER_3, ORDER_4, SHOWN_AT, formatScore, seatStatusOf, type SeatPos, type SeatTimer } from './tableLayout';
 import '../Mahjong/mahjong.css';
 import './bigtwo.css';
@@ -122,6 +124,8 @@ const EMPTY = new Set<string>();
 function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, timed, presentIds, awayIds, onLeave, onRestart, onBackToRoom }: BigTwoGameProps) {
     const { turn, actions } = useBigTwoController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, timed, presentIds, awayIds });
     const { stageStyle, portrait } = useStageScale();
+    // 貓哥透視（人馬王）：別家的手牌翻開
+    const cat = useCatPeek(userId);
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
     const closeExit = useCallback(() => setConfirmExit(false), []);
@@ -419,7 +423,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, u
                         if (pos === 'bottom') return null;
                         return (
                             <div key={`fan-${p.id}`} data-zone={`fan-${pos}`} className="absolute" style={FAN_AT[pos]}>
-                                <OpponentCards cards={ended ? sortCards(p.hand) : p.hand} reveal={ended} dealing={dealing} />
+                                <OpponentCards cards={ended || cat.on ? sortCards(p.hand) : p.hand} reveal={ended} peek={cat.on} dealing={dealing} />
                             </div>
                         );
                     })}
@@ -437,10 +441,10 @@ function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, u
                     {/* 我的手牌（觀戰時是第一家的牌背，結束時翻開） */}
                     <div data-zone="hand-bottom" className="absolute z-20" style={{ left: 640, bottom: 12, transform: 'translateX(-50%)' }}>
                         <MyCards
-                            cards={me ? myHand : ended ? sortCards(state.players[0].hand) : state.players[0].hand}
+                            cards={me ? myHand : ended || cat.on ? sortCards(state.players[0].hand) : state.players[0].hand}
                             selected={me ? selected : EMPTY}
                             onSelect={setSelected}
-                            faceUp={!!me || ended}
+                            faceUp={!!me || ended || cat.on}
                             interactive={!!me && playing && !me.auto}
                             dealing={dealing}
                             maxWidth={portrait ? 660 : HAND_MAX_W}
@@ -471,6 +475,7 @@ function BigTwoTable({ state, gameId, roomId, hostId, connected, serverOffset, u
                     <button className="mj-icon-btn" onClick={exit} title="離開牌局"><DoorOpen size={18} />離開</button>
                     <button className="mj-icon-btn" onClick={() => setShowRules(true)} title="規則與牌型"><BookOpen size={18} />規則</button>
                     <button className={`mj-icon-btn ${showTracker ? 'is-on' : ''}`} onClick={toggleTracker} title="記牌器"><ListChecks size={18} />記牌</button>
+                    <CatBadge peek={cat} />
                 </div>
                 {showTracker && (
                     <div data-zone="tracker" className="absolute z-30" style={{ left: 18, top: 65 }}>

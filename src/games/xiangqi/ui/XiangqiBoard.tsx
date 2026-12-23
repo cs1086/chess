@@ -5,6 +5,7 @@ import type { XqMove } from '../game';
 import { playBoardSound } from '../../common/boardSound';
 import { BoardSvg } from './BoardSvg';
 import { BOARD_H, BOARD_W, squareFromPoint, squareXY } from './geometry';
+import { CatHintMark } from '../../common/ui/CatHintMark';
 
 interface XiangqiBoardProps {
     position: Position;
@@ -17,6 +18,8 @@ interface XiangqiBoardProps {
     onIllegal: (reason: string) => void;
     /** 循環規則不准走的著法：from*90+to → 說明 */
     banned?: Map<number, string>;
+    /** 貓哥提示的一步 */
+    hint?: { from: number; to: number } | null;
 }
 
 /** 依棋譜追蹤每顆棋子（用開局時的格子當編號），走棋時同一顆棋子才會滑過去 */
@@ -52,7 +55,7 @@ export const PieceFace = React.memo(function PieceFace({ code, size = 56 }: { co
     );
 });
 
-export function XiangqiBoard({ position, start, history, flipped, movable, onMove, onIllegal, banned }: XiangqiBoardProps) {
+export function XiangqiBoard({ position, start, history, flipped, movable, onMove, onIllegal, banned, hint }: XiangqiBoardProps) {
     const layer = useRef<HTMLDivElement>(null);
     const fen = useMemo(() => position.board.join(','), [position]);
     // 選取跟著盤面：盤面一變（對手走了、悔棋）選取自動失效
@@ -223,6 +226,7 @@ export function XiangqiBoard({ position, start, history, flipped, movable, onMov
                 )}
                 {last?.x && history.length > firstLength && <Mark key={`burst${history.length}`} sq={last.t} flipped={flipped} className="xq-burst" />}
             </div>
+            {hint && <CatHintMark width={BOARD_W} height={BOARD_H} from={squareXY(hint.from, flipped)} to={squareXY(hint.to, flipped)} r={30} />}
         </div>
     );
 }

@@ -16,6 +16,8 @@ interface DarkChessBoardProps {
     /** 翻棋（from === to）或走棋 */
     onAct: (from: number, to: number) => void;
     onIllegal: (reason: string) => void;
+    /** 貓哥透視：開局的暗子（暗子翻開前不會移動，所以 peek[格子] 就是那顆暗子） */
+    peek?: string;
 }
 
 /** 棋子的正面：木頭圓棋，紅黑兩色楷書 */
@@ -56,7 +58,7 @@ interface Drag {
     fresh: boolean;
 }
 
-export function DarkChessBoard({ board, history, myColor, live, onAct, onIllegal }: DarkChessBoardProps) {
+export function DarkChessBoard({ board, history, myColor, live, onAct, onIllegal, peek }: DarkChessBoardProps) {
     const layer = useRef<HTMLDivElement>(null);
     // 選取跟著盤面：盤面一變（對手動了）選取自動失效
     const [sel, setSel] = useState<{ sq: number; board: string } | null>(null);
@@ -266,12 +268,15 @@ export function DarkChessBoard({ board, history, myColor, live, onAct, onIllegal
             fresh && isLast && lastIsHop ? 'is-hop' : '',
             shake && shake.sq === sq ? `is-shake-${shake.n % 2}` : '',
         ].join(' ');
+        const seen = hidden && peek && isPiece(peek[sq]) ? peek[sq] : null;
         pieces.push(
-            <div key={id} className={cls} style={{ transform: `translate(${x}px, ${y}px)` }} data-sq={sq} data-piece={hidden ? '?' : c}>
+            <div key={id} className={cls} style={{ transform: `translate(${x}px, ${y}px)` }} data-sq={sq} data-piece={hidden ? '?' : c} data-peek={seen ?? undefined}>
                 <div className="dc-lift">
                     <div className="dc-card">
                         {hidden ? <div className="dc-face dc-front" /> : <DcFace code={c} />}
-                        <div className="dc-face dc-back" />
+                        <div className={`dc-face dc-back ${seen ? 'has-peek' : ''}`}>
+                            {seen && <span className={`dc-peek ${colorOf(seen) === RED ? 'is-red' : 'is-black'}`}>{pieceName(seen)}</span>}
+                        </div>
                     </div>
                 </div>
             </div>

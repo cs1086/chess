@@ -98,6 +98,20 @@
   background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 5px, rgba(0, 0, 0, 0.04) 5px 10px);
 }
 .ap-emblem { font-size: 15px; color: rgba(255, 245, 220, 0.38); }
+/* 貓哥透視：蓋著的敵子用青色虛線框寫出真正的身分（只有人馬王的畫面） */
+.ap-peek {
+  font-family: 'Kaiti TC', 'BiauKai', 'DFKai-SB', 'STKaiti', 'KaiTi', 'Noto Serif TC', serif;
+  font-weight: 900;
+  font-size: 17px;
+  line-height: 22px;
+  letter-spacing: 1px;
+  padding: 0 5px;
+  border: 1.5px dashed rgba(124, 244, 255, 0.8);
+  border-radius: 6px;
+  color: #b9fbff;
+  background: rgba(4, 40, 48, 0.45);
+  text-shadow: 0 0 6px rgba(79, 232, 255, 0.8), 0 1px 0 rgba(0, 0, 0, 0.6);
+}
 .ap-deduced {
   font-family: 'Kaiti TC', 'BiauKai', 'DFKai-SB', 'STKaiti', 'KaiTi', 'Noto Serif TC', serif;
   font-weight: 900;

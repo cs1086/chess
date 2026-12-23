@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { BookOpen, DoorOpen, Eye, Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
 import { unlockAudio } from '../../../utils/gameAudio';
+import { CatBadge } from '../../../components/Common/CatBadge';
+import type { CatPeek } from '../../../components/Common/catPeek';
 import type { BoardKind } from '../types';
 
 interface BoardTableProps {
@@ -24,6 +26,9 @@ interface BoardTableProps {
     onToggleVoice: () => void;
     onExit: () => void;
     onRules: () => void;
+    /** 貓哥作弊：暗棋、陸軍棋是透視，其他棋是電腦提示 */
+    peek?: CatPeek;
+    catMode?: 'peek' | 'hint';
 }
 
 /** 保留棋盤原本的 600 × 720 座標系。只縮放棋盤，操作區和對話框保留可閱讀的字級。 */
@@ -64,6 +69,7 @@ export function BoardTable(props: BoardTableProps) {
                         </button>
                     </div>
                     <div className="bg-table-name">
+                        <CatBadge peek={props.peek} mode={props.catMode} />
                         <h1>{props.title}</h1>
                         <span>第 {props.round} 盤</span>
                         {(props.watching || props.spectators > 0) && (

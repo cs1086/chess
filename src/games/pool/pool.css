@@ -156,3 +156,10 @@
         .pool-controls {gap:4px}
     }
 }
+/* 貓哥：提示按鈕用青色，和一般按鈕分得出來 */
+.club.pool .pool-cat-aim {color:#9ff7ff;border-color:#4fd9e888;background:#06343d99}
+.club.pool .pool-cat-aim:not(:disabled):hover {color:#d8feff;border-color:#9ff7ff}
+@media (max-width:740px) {
+    .club.pool .pool-header .cat-badge {width:36px;height:36px}
+    .club.pool .pool-header .cat-face {width:33px;height:33px}
+}

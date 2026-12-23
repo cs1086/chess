@@ -32,7 +32,7 @@ export {
 } from './game';
 export { BOT_STYLE_NAME, botDelayMs, botProfile, chooseBotMove, chooseBotUpCard, decideMove, type BotProfile } from './bot';
 export {
-    actionText, currentPots, ownHandText, preActionMove, quickAmounts, snapAmount, upCardsText, viewFor, type QuickAmount,
+    actionText, currentPots, ownHandText, peekHandText, peekNextCards, preActionMove, quickAmounts, snapAmount, upCardsText, viewFor, type QuickAmount,
     type ShowHandPreAction
 } from './view';
 export { normalizeShowHandState } from './normalize';

@@ -6,7 +6,7 @@ import { Callouts, type Callout, type CalloutTone } from '../../../components/Ma
 import { LeaveDialog } from '../../../components/Mahjong/LeaveDialog';
 import {
     SEVENS_TIMING, SUIT_NAME, cardFromId, cardLabel, checkCover, checkPlay, forcedAction, hintAction, isFreshDeal, isLegacySevens,
-    isMatchOver, isSevensBot, resultTags, viewFor, type SevensCard as Card, type SevensEvent, type SevensGameState, type SortMode
+    isMatchOver, isSevensBot, resultTags, sortCards, viewFor, type SevensCard as Card, type SevensEvent, type SevensGameState, type SortMode
 } from '..';
 import { SevensActionBar, type StatusTone } from './SevensActionBar';
 import { SevensBoard } from './SevensBoard';
@@ -15,6 +15,8 @@ import { SevensLog } from './SevensLog';
 import { SevensResult } from './SevensResult';
 import { SevensRules } from './SevensRules';
 import { MyCovered, OpponentCards, SeatPanel } from './SevensSeat';
+import { CatBadge } from '../../../components/Common/CatBadge';
+import { useCatPeek } from '../../../components/Common/catPeek';
 import { FLOAT_AT, ORDER_3, ORDER_4, SV_CALLOUT_AT, formatScore, type SeatPos, type SeatStatus, type SeatTimer } from './layout';
 import { useSevensController } from './useSevensController';
 import '../../../components/Mahjong/mahjong.css';
@@ -134,6 +136,8 @@ function LegacyGame({ onBack }: { onBack: () => void }) {
 function SevensTable({ state, gameId, roomId, hostId, connected, serverOffset, userId, spectating = false, presentIds, awayIds, onLeave, onRestart, onBackToRoom }: SevensGameProps) {
     const { turn, actions } = useSevensController({ state, gameId, roomId, hostId, connected, serverOffset, userId: spectating ? undefined : userId, presentIds, awayIds });
     const { stageStyle, portrait } = useStageScale();
+    // 貓哥透視（人馬王）：別家的手牌和蓋牌翻開
+    const cat = useCatPeek(userId);
     const [showRules, setShowRules] = useState(false);
     const [confirmExit, setConfirmExit] = useState(false);
     const closeExit = useCallback(() => setConfirmExit(false), []);
@@ -494,7 +498,8 @@ function SevensTable({ state, gameId, roomId, hostId, connected, serverOffset, u
                         if (pos === 'bottom') return null;
                         return (
                             <div key={`fan-${s.id}`} data-zone={`fan-${pos}`} className="absolute" style={FAN_AT[pos]}>
-                                <OpponentCards count={s.handCount} dealing={dealing} />
+                                <OpponentCards count={s.handCount} dealing={dealing}
+                                    peek={cat.on ? { hand: state.players[i].hand ?? [], covered: state.players[i].covered ?? [], inline: pos === 'top' } : null} />
                             </div>
                         );
                     })}
@@ -509,8 +514,8 @@ function SevensTable({ state, gameId, roomId, hostId, connected, serverOffset, u
                     {/* 我的手牌（觀戰時是第一家的牌背） */}
                     <div data-zone="hand-bottom" className="absolute z-20" style={{ left: 640, bottom: 12, transform: 'translateX(-50%)' }}>
                         <SevensHand
-                            cards={me ? view.hand : bottomBacks}
-                            faceUp={!!me}
+                            cards={me ? view.hand : cat.on ? sortCards(state.players[0].hand ?? []) : bottomBacks}
+                            faceUp={!!me || cat.on}
                             interactive={!!me && playing && !me.auto}
                             selectedId={selectedId}
                             playable={playable}
@@ -553,6 +558,7 @@ function SevensTable({ state, gameId, roomId, hostId, connected, serverOffset, u
                     <button className="mj-icon-btn" onClick={exit} title="離開牌局"><DoorOpen size={18} />離開</button>
                     <button className="mj-icon-btn" onClick={() => setShowRules(true)} title="規則與計分"><BookOpen size={18} />規則</button>
                     <button className={`mj-icon-btn ${showLog ? 'is-on' : ''}`} onClick={toggleLog} title="出牌紀錄"><History size={18} />紀錄</button>
+                    <CatBadge peek={cat} />
                 </div>
                 {showLog && (
                     <div data-zone="tracker" className="absolute z-30" style={{ left: 18, top: 65 }}>

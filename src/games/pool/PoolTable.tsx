@@ -1,5 +1,5 @@
 import { memo, useId } from 'react';
-import { guide, POCKETS, R, type Ball } from './physics';
+import { guide, POCKETS, R, type Ball, type Point } from './physics';
 import './pool-table.css';
 
 type TableProps = {
@@ -10,6 +10,8 @@ type TableProps = {
     placing: boolean;
     valid: boolean;
     portrait: boolean;
+    /** 貓哥提示的一桿（人馬王開了貓哥才有） */
+    hint?: { point: Point; angle: number; power: number } | null;
 };
 
 const colors = ['#fffef2', '#ffce13', '#225bf5', '#f32634', '#8532cd', '#ff7611', '#00a86b', '#9e2240', '#11131d'];
@@ -277,7 +279,32 @@ function CueStick({ x, y, angle, power, prefix }: { x: number; y: number; angle:
     );
 }
 
-export function PoolTable({ balls, angle, power, aiming, placing, valid, portrait }: TableProps) {
+// 貓哥提示：青色虛線標出建議的出桿方向、母球碰到的位置與目標球的走向；自由球時另外圈出建議的白球位置。
+function HintGuide({ balls, shot, prefix }: { balls: Ball[]; shot: { point: Point; angle: number }; prefix: string }) {
+    const layout = balls.map(b => (b.id === 0 ? { ...b, x: shot.point.x, y: shot.point.y, down: false } : b));
+    const { end, target } = guide(layout, shot.angle);
+    const object = target === null ? undefined : layout.find(b => b.id === target);
+    const direction = object ? Math.atan2(object.y - end.y, object.x - end.x) : 0;
+    const cue = balls.find(b => b.id === 0);
+    const moved = !cue || Math.hypot(cue.x - shot.point.x, cue.y - shot.point.y) > 1;
+    return (
+        <g className="pool-cat-hint" data-hint="shot" pointerEvents="none" strokeLinecap="round">
+            <g clipPath={paint(prefix, 'field')}>
+                <line x1={shot.point.x} y1={shot.point.y} x2={end.x} y2={end.y} stroke="#062a33" strokeOpacity=".5" strokeWidth="6" />
+                <line x1={shot.point.x} y1={shot.point.y} x2={end.x} y2={end.y} stroke="#7cf4ff" strokeWidth="3" strokeDasharray="5 8" />
+                {object && (
+                    <g transform={`translate(${object.x} ${object.y}) rotate(${direction * 180 / Math.PI})`}>
+                        <path d="M20 0H96m-10 -6l10 6 -10 6" fill="none" stroke="#7cf4ff" strokeWidth="3" strokeLinejoin="round" />
+                    </g>
+                )}
+            </g>
+            <circle cx={end.x} cy={end.y} r={R} fill="#7cf4ff" fillOpacity=".16" stroke="#7cf4ff" strokeWidth="2" />
+            {moved && <circle cx={shot.point.x} cy={shot.point.y} r={R + 5} fill="none" stroke="#7cf4ff" strokeWidth="2.4" strokeDasharray="6 5" />}
+        </g>
+    );
+}
+
+export function PoolTable({ balls, angle, power, aiming, placing, valid, portrait, hint }: TableProps) {
     const prefix = useId();
     const visible = balls.filter(ball => !ball.down || (placing && ball.id === 0));
     const cue = visible.find(ball => ball.id === 0);
@@ -286,6 +313,7 @@ export function PoolTable({ balls, angle, power, aiming, placing, valid, portrai
         <svg className="pool-table-svg" viewBox="-60 -60 1120 620" aria-label="8 號球球桌" role="img">
             <TableBed prefix={prefix} portrait={portrait} />
             {visible.map(b => <ellipse key={b.id} cx={b.x + 1.4} cy={b.y + 4} rx="19" ry="16.3" fill={paint(prefix, 'shadow')} />)}
+            {hint && <HintGuide balls={balls} shot={hint} prefix={prefix} />}
             {aim && <AimGuide cue={aim} balls={balls} angle={angle} prefix={prefix} />}
             {visible.map(b => (
                 <g key={b.id} data-ball={b.id} transform={`translate(${b.x} ${b.y}) rotate(${portrait ? -90 : 0})`}>
