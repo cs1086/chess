@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
 from shutil import copytree
 from urllib.error import URLError
@@ -177,7 +178,7 @@ def online(cfg, sha, attempts=30, delay=10, expected_home=None):
                 home = read_url(cfg['url'] + nonce)
                 if cfg['smoke'] in home and (expected_home is None or home == expected_home):
                     return
-        except (OSError, URLError, ValueError, AttributeError):
+        except (OSError, URLError, HTTPException, ValueError, AttributeError):
             pass
         if attempt + 1 < attempts:
             time.sleep(delay)
