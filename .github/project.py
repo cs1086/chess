@@ -19,9 +19,9 @@ SENSITIVE_NAME = re.compile(
     r'.*\.(?:pem|key|p12|pfx|jks|keystore)|.*firebase-adminsdk.*\.json', re.I)
 SECRET = re.compile(
     rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|'
-    rb'(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|npm_)[\w-]{20,}|'
+    rb'(?:\b|(?<=\\[nrt]))(?:(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|npm_)[\w-]{20,}|'
     rb'(?:sk-(?:proj-)?|sk_live_|rk_live_|xox[baprs]-|glpat-|ya29\.)[\w-]{16,}|'
-    rb'AIza[\w-]{35}|GOCSPX-[\w-]{20,}|'
+    rb'AIza[\w-]{35}|GOCSPX-[\w-]{20,})|'
     rb'(?i:\b(?:[\w-]{1,40}[_-])?(?:api[_-]?key|access[_-]?token|auth[_-]?token|'
     rb'private[_-]?key|(?:client[_-]?)?secret|password|token)["\x27]?\s*[:=]\s*'
     rb'["\x27][\w./+=-]{12,}["\x27])')
