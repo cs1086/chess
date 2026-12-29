@@ -2,6 +2,7 @@
 
 import os
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -69,9 +70,19 @@ def main(mode):
         sys.exit(f'需要 Node.js 24，目前為 {version}')
     print(f'Node.js {version}', flush=True)
 
-    config = {}
     if mode == 'check':
         scan(sources())
+        # Exercise the release scanner's Firebase exception without real credentials.
+        project = 'demo-chess-' + secrets.token_hex(4)
+        config = {
+            'VITE_FIREBASE_API_KEY': 'AIza' + secrets.token_urlsafe(26),
+            'VITE_FIREBASE_AUTH_DOMAIN': f'{project}.firebaseapp.invalid',
+            'VITE_FIREBASE_DATABASE_URL': f'https://{project}.firebaseio.invalid',
+            'VITE_FIREBASE_PROJECT_ID': project,
+            'VITE_FIREBASE_STORAGE_BUCKET': f'{project}.firebasestorage.invalid',
+            'VITE_FIREBASE_MESSAGING_SENDER_ID': '000000000001',
+            'VITE_FIREBASE_APP_ID': '1:000000000001:web:' + secrets.token_hex(11),
+        }
     else:
         config = {key: os.getenv(key, '') for key in FIREBASE + TURN}
         required = FIREBASE + TURN if any(config[key] for key in TURN) else FIREBASE
@@ -88,7 +99,7 @@ def main(mode):
     dist = Path('dist')
     if not (dist / 'index.html').is_file() or not (dist / '.nojekyll').is_file():
         sys.exit('成品缺少 index.html 或 .nojekyll')
-    scan(dist.rglob('*'), config.get('VITE_FIREBASE_API_KEY', ''))
+    scan(dist.rglob('*'), config['VITE_FIREBASE_API_KEY'])
 
 
 if __name__ == '__main__':

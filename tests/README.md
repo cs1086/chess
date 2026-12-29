@@ -10,7 +10,7 @@
 python3 -I .github/delivery.py check
 ```
 
-這會掃描原始碼與建置成品，並依序執行以下步驟。`npm run build` 包含 `tsc -b` 型別檢查。
+這會掃描原始碼，依序執行以下步驟，再掃描成品。`npm run build` 包含 `tsc -b` 型別檢查。檢查時會產生假的 Firebase 網頁設定供建置使用，驗證掃描器能辨識這次建置的公開設定。
 
 ```sh
 npm ci
