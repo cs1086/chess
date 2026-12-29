@@ -1,4 +1,10 @@
-# React + TypeScript + Vite
+# 棋聚
+
+使用 Node.js 24、Python 3 和 Git，在專案根目錄執行 `python3 -I .github/delivery.py check`。Windows 使用 Git for Windows 的 Git Bash。檢查不需要正式 Firebase 設定。其他驗證方式見[測試說明](tests/README.md)。
+
+所有修改都走同庫 PR，通過 `ci` 和 `independent-review` 後合併到 `main`。GitHub Actions 的 Release 核對版本與審查結果，建置後發布到 `gh-pages`，再驗證[正式站](https://cs1086.github.io/chess/)。特殊路徑須逐版放行，詳見 [AGENTS.md](AGENTS.md)。
+
+## React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
