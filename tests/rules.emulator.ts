@@ -478,6 +478,22 @@ test('準備、改設定、拒絕觀戰與請出', async () => {
     assert.ok(await read(b, 'rooms/r/kicked/乙') > 123);
 });
 
+test('等待室房主移除未逾時成員，必須同筆更新該人的請出時間', async () => {
+    const entry = 'members/r/乙', kicked = 'rooms/r/kicked/乙';
+    for (const id of ['乙', '觀', '候']) {
+        await denied(erase(a, 'members/r/' + id));
+        await denied(put(a, 'rooms/r/kicked/' + id, now()));
+    }
+    await denied(write(a, { [entry]: null, 'members/r/觀': null, 'rooms/r/kicked/觀': now() }));
+    await denied(write(a, { [entry]: null, [kicked]: 123 }));
+    await write(a, { [entry]: null, [kicked]: now() });
+    await put(b, entry, join());
+    await denied(erase(a, entry)); // 再入座後不能沿用舊紀錄，即使仍在同一毫秒。
+    await admin('v2/users/乙', { ...profile(), isOnline: false, lastOnline: Date.now() - 30000 });
+    await denied(erase(a, entry));
+    assert.equal((await read(a, entry)).role, 'player');
+});
+
 test('非房主及已離席的房主都不能改設定、請人、交棒或刪房', async () => {
     const revision = { 'rooms/r/rev': increment(1) };
     const options = { minPlayers: 3, maxPlayers: 5, allowSpectators: false, fillWithBots: true, options: { mode: 'new' } };

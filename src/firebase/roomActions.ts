@@ -1,4 +1,4 @@
-import { get, increment, push, ref, serverTimestamp, set, update, type Database } from 'firebase/database';
+import { get, increment, push, ref, runTransaction, serverTimestamp, set, update, type Database } from 'firebase/database';
 import type { GameType, Member, Room } from '../types';
 import { hasOptions, resolveOptions, tableSizeOf } from '../games/options';
 import { boardModuleFor } from '../games/registry';
@@ -6,7 +6,7 @@ import { GAME_CONFIGS } from '../utils/gameConfig';
 import { toFirebaseValue } from '../utils/firebaseValue';
 import { confirmBoardResult } from './board';
 import { denied } from './accounts';
-import { collections, composeRooms, leavePatch, readyMark } from './roomLifecycle';
+import { collections, composeRooms, leavePatch, overflow, readyMark } from './roomLifecycle';
 import { sweepRoom, type UserMap } from './roomPresence';
 
 const write = (db: Database, patch: Record<string, unknown>) => update(ref(db, 'v2'), patch);
@@ -82,10 +82,30 @@ export async function leaveRoom(db: Database, room: Room, me: string, missed: ()
     }
 }
 
+const seatProblem = (started: boolean, watching = false) =>
+    (started ? '牌局已開始' : '房間已滿') + (watching ? '，已改為觀戰' : '');
+
+// 尚未加入就遇到滿座或開局。另一個分頁若已入座，保留它的位子。
+async function watchInstead(db: Database, key: string, started: boolean) {
+    const result = await runTransaction(ref(db, 'v2/members/' + key),
+        entry => entry ? undefined : membership('watch'), { applyLocally: false });
+    if (result.committed) return seatProblem(started, true);
+}
+
 export async function resolveOverflow(db: Database, room: Room, me: string) {
+    const current = await readRoom(db, room.id);
+    if (!current || !overflow(current, me) || current.members[me].at !== room.members[me]?.at) {
+        throw new Error('座位已變更');
+    }
+    // 排隊中的自動轉觀戰或離房不能改到重新入座的那一筆，也不能把已離開的人加回來。
     const target = ref(db, 'v2/members/' + room.id + '/' + me);
-    await set(target, room.allowSpectators ? membership('watch') : null);
-    return room.allowSpectators ? '房間已滿，已改為觀戰' : '房間已滿';
+    const result = await runTransaction(target, (entry: Member | null) => {
+        if (!entry) return null; // 快取可能為空，交給伺服器核對。
+        if (entry.role !== 'player' || entry.at !== current.members[me].at) return;
+        return current.allowSpectators ? membership('watch') : null;
+    }, { applyLocally: false });
+    if (!result.committed) throw new Error('座位已變更');
+    return seatProblem(current.status !== 'waiting', current.allowSpectators);
 }
 
 const lastKnocks = new WeakMap<Database, Map<string, number>>();
@@ -94,9 +114,10 @@ const tooFast = '請稍後再試，兩次輸入密碼需間隔 2 秒';
 export async function joinRoom(db: Database, room: Room, me: string, guess = '', watch = false) {
     const previous = room.members[me]?.role;
     if (previous === 'player') return;
-    const watching = watch || room.status !== 'waiting' || room.players.length >= room.maxPlayers;
-    if (watching && !room.allowSpectators) return watch ? '這個房間不開放觀戰' : '房間已滿';
-    if (watching && previous === 'watch') return '目前沒有空位';
+    const started = room.status !== 'waiting';
+    const watching = watch || started || room.players.length >= room.maxPlayers;
+    if (watching && !room.allowSpectators) return watch ? '這個房間不開放觀戰' : seatProblem(started);
+    if (watching && previous === 'watch') return watch ? undefined : seatProblem(started);
     const key = room.id + '/' + me;
     const locked = room.locked && !previous;
     if (locked) {
@@ -114,16 +135,15 @@ export async function joinRoom(db: Database, room: Room, me: string, guess = '',
         }
     }
     try {
+        if (!watch && watching) return await watchInstead(db, key, started);
         await set(ref(db, 'v2/members/' + key), membership(watching ? 'watch' : 'player'));
-        if (!watch && watching) return '房間已滿，已改為觀戰';
     } catch (error) {
         if (!denied(error)) throw error;
         // 入座時剛好開局。已在觀戰的玩家保留原身分，不重新排隊。
         const match = await get(ref(db, 'v2/rooms/' + room.id + '/match'));
         if (!watching && match.exists()) {
-            if (previous) return '目前沒有空位';
-            if (!room.allowSpectators) return '房間已滿';
-            try { return await resolveOverflow(db, room, me); }
+            if (previous || !room.allowSpectators) return seatProblem(true);
+            try { return await watchInstead(db, key, true); }
             catch (retry) { if (!denied(retry)) throw retry; }
         }
         return locked ? '密碼錯誤' : '房間已變更，請重新加入';

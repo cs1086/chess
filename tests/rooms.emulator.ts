@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { get, goOffline, goOnline, onValue, ref, set, type Database } from 'firebase/database';
+import { get, goOffline, goOnline, onValue, ref, serverTimestamp, set, update, type Database } from 'firebase/database';
 import { clients, waitFor } from './clients';
 import { registerPlayer, resetStats } from '../src/firebase/accounts';
 import { commitBoardAction, recordBoardResult } from '../src/firebase/board';
@@ -140,11 +140,62 @@ for (const watch of [true, false]) {
         const [db, me] = overflow(full, '乙') ? [b, '乙'] : [c, '丙'];
         assert.ok(overflow(full, me));
         if (watch) await delay(30);
-        assert.match(await resolveOverflow(db, full, me), /房間已滿/);
+        const reason = watch ? '房間已滿，已改為觀戰' : '房間已滿';
+        assert.equal(await resolveOverflow(db, full, me), reason);
         const result = await room(id);
         assert.equal(result.members[me]?.role, watch ? 'watch' : undefined);
+        assert.equal(await joinRoom(d, result, '丁'), reason);
+        if (watch) assert.equal(await joinRoom(db, result, me), '房間已滿');
+    });
+
+    test('桌子未滿但已開局，入座前後都提示開局' + (watch ? '並改為觀戰' : '且不留成員'), async () => {
+        const id = await createRoom(a, '甲', 'gomoku', '', watch, true);
+        if (watch) await joinRoom(c, await room(id), '丙', '', true);
+        const waiting = await room(id);
+        const state = await createMatch(waiting, Date.now());
+        assert.notEqual(typeof state, 'string');
+        await startMatch(a, waiting, state as object, missed);
+        const active = await room(id);
+        assert.ok(active.players.length < active.maxPlayers);
+        const reason = watch ? '牌局已開始，已改為觀戰' : '牌局已開始';
+        assert.equal(await joinRoom(b, active, '乙'), reason);
+        assert.equal(await joinRoom(d, waiting, '丁'), reason);
+        if (watch) {
+            assert.equal(await joinRoom(c, waiting, '丙'), '牌局已開始');
+            assert.equal(await joinRoom(c, active, '丙'), '牌局已開始');
+            assert.deepEqual(await read('members/' + id + '/丙'), waiting.members.丙);
+        }
+        // 模擬房主讀完名單到發布牌局之間才入座的人。
+        await admin('v2/members/' + id + '/mouse530', { role: 'player', at: waiting.createdAt });
+        if (watch) await delay(30);
+        assert.equal(await resolveOverflow(manager, await room(id), 'mouse530'), reason);
+        const result = await room(id);
+        for (const me of ['乙', '丁', 'mouse530']) assert.equal(result.members[me]?.role, watch ? 'watch' : undefined);
     });
 }
+
+test('超額處理不能移除已補上空位、已離開或重新排隊的玩家', async () => {
+    const r = await ready();
+    await delay(30);
+    await joinRoom(c, { ...r, players: r.players.slice(0, 1) }, '丙');
+    const stale = await room(r.id);
+    assert.ok(overflow(stale, '丙'));
+    await leaveRoom(b, stale, '乙', missed);
+    await assert.rejects(resolveOverflow(c, stale, '丙'), /座位已變更/);
+    await joinRoom(c, r, '丙'); // 另一頁仍看到甲乙滿座，不能把已入座的丙改為觀戰。
+    assert.deepEqual((await room(r.id)).members.丙, stale.members.丙);
+    await leaveRoom(c, await room(r.id), '丙', missed);
+    await assert.rejects(resolveOverflow(c, stale, '丙'), /座位已變更/);
+    assert.equal(await read('members/' + r.id + '/丙'), null);
+    const seen = await room(r.id);
+    await joinRoom(b, seen, '乙');
+    await delay(30);
+    await joinRoom(c, seen, '丙');
+    const current = await room(r.id);
+    assert.ok(overflow(current, '丙'));
+    await assert.rejects(resolveOverflow(c, stale, '丙'), /座位已變更/);
+    assert.deepEqual((await room(r.id)).members.丙, current.members.丙);
+});
 
 test('同時入座、開局與連按兩次開局，只有一盤可見，晚到者改觀戰', async () => {
     const r = await ready();
@@ -201,6 +252,108 @@ test('訂閱在確認前保留大廳與原房，拒絕的本機事件不進畫�
     await waitFor(() => lobby?.current === null, '未回大廳');
     await delay(600);
     assert.deepEqual(messages, []);
+});
+
+test('房主的整理排隊時玩家重連，保留原座位、時間和準備狀態，也不發出提示', async t => {
+    const r = await ready();
+    const messages: string[] = [];
+    let lobby: LobbyData | undefined;
+    const feed = watchLobby(b, '乙', next => { lobby = next; }, message => messages.push(message), assert.fail);
+    t.after(feed.close);
+    await waitFor(() => lobby?.current?.id === r.id, '未訂閱原房間');
+    await expire(r, '乙', 75);
+    const stale = await room(r.id), users = await read('users');
+    const target = path(b, 'users/乙');
+    goOffline(a);
+    const queued = cleanRoom(a, stale, users, Date.now(), '甲');
+    try {
+        await update(target, { isOnline: true, sessionId: 'new' });
+    } finally { goOnline(a); }
+    await queued;
+    assert.deepEqual((await room(r.id)).members.乙, r.members.乙);
+    // 舊連線的斷線登記較晚抵達，離線時間也要從這次重新算起。
+    await update(target, { isOnline: false, lastOnline: serverTimestamp() });
+    await cleanRoom(a, stale, users, Date.now(), '甲');
+    await set(path(b, 'users/乙/isOnline'), true);
+    await cleanRoom(a, stale, users, Date.now(), '甲');
+    await delay(750);
+    assert.deepEqual((await room(r.id)).members.乙, r.members.乙);
+    assert.deepEqual(lobby?.current?.members.乙, r.members.乙);
+    assert.equal(lobby?.current?.players.find(p => p.id === '乙')?.isReady, true);
+    assert.deepEqual(messages, []);
+});
+
+for (const [who, db, id] of [
+    ['房主', a, '甲'], ['同桌玩家', c, '丙'], ['管理員', manager, 'mouse530'], ['房外玩家', d, '丁'],
+] as const) {
+    test(who + '整理真正逾時的成員，當事人只收到離線提示', async t => {
+        const r = await ready('big_two');
+        await joinRoom(c, r, '丙');
+        const messages: string[] = [];
+        let present = false;
+        const feed = watchLobby(b, '乙', next => { present = !!next.current; }, message => messages.push(message), assert.fail);
+        t.after(feed.close);
+        await waitFor(() => present, '未訂閱原房間');
+        await expire(r, '乙', 75);
+        const seen = await room(r.id);
+        assert.ok(seen.players.some(p => p.id === '丙'));
+        await cleanRoom(db, seen, await read('users'), Date.now(), id);
+        await waitFor(() => !present, '逾時成員未回大廳');
+        assert.equal(await read('members/' + r.id + '/乙'), null);
+        assert.equal(await read('rooms/' + r.id + '/kicked/乙'), null);
+        assert.deepEqual(messages, ['你離線太久，已被移出房間']);
+    });
+}
+
+for (const [state, seconds] of [['在線', 0], ['剛離線', 5], ['離線逾時', 75]] as const) {
+    test('房主手動請出' + state + '玩家，提示請出並允許重新加入', async t => {
+        const r = await ready();
+        const messages: string[] = [];
+        let present = false;
+        const feed = watchLobby(b, '乙', next => { present = !!next.current; }, message => messages.push(message), assert.fail);
+        t.after(feed.close);
+        await waitFor(() => present, '未訂閱原房間');
+        if (seconds) await expire(r, '乙', seconds);
+        await delay(30); // 讓模擬器的請出時間晚於入座。
+        await kickPlayer(a, r, '乙');
+        await waitFor(() => !present, '被請出後未回大廳');
+        assert.deepEqual(messages, ['你已被房主請出房間']);
+        await set(path(b, 'users/乙/isOnline'), true);
+        await feed.confirm(async () => joinRoom(b, await room(r.id), '乙'));
+        await waitFor(() => present, '未能重新加入');
+        assert.ok((await room(r.id)).members.乙.at > r.members.乙.at);
+    });
+}
+
+test('交棒前後的房主同時整理，批次中超額玩家已重連，下一輪只清理逾時的玩家和觀戰者', async () => {
+    const r = await ready();
+    await delay(30);
+    await joinRoom(c, { ...r, players: r.players.slice(0, 1) }, '丙');
+    await joinRoom(d, r, '丁', '', true);
+    for (const id of ['乙', '丙', '丁']) await expire(r, id, 75);
+    const stale = await room(r.id), users = await read('users');
+    assert.ok(overflow(stale, '丙'));
+    assert.equal(stale.members.丁.role, 'watch');
+    await set(path(c, 'users/丙/isOnline'), true);
+    await cleanRoom(a, stale, users, Date.now(), '甲');
+    assert.deepEqual((await room(r.id)).members, stale.members);
+    await cleanRoom(a, stale, await read('users'), Date.now(), '甲');
+    const kept = await room(r.id);
+    assert.deepEqual(kept.members, { 甲: r.members.甲, 丙: stale.members.丙 });
+    await set(path(d, 'users/丁/isOnline'), true);
+    await joinRoom(d, kept, '丁', '', true);
+    await expire(kept, '丁', 75);
+    const oldHost = await room(r.id), away = await read('users');
+    await set(path(a, 'rooms/' + r.id + '/hostId'), '丙');
+    const newHost = await room(r.id);
+    await set(path(d, 'users/丁/isOnline'), true);
+    await Promise.all([
+        cleanRoom(a, oldHost, away, Date.now(), '甲'),
+        cleanRoom(c, newHost, away, Date.now(), '丙'),
+    ]);
+    const handed = await room(r.id);
+    assert.equal(handed.hostId, '丙');
+    assert.deepEqual(handed.members, newHost.members);
 });
 
 test('交棒、離線接手、多個瀏覽器整理、只剩觀戰者與最後離房', async () => {

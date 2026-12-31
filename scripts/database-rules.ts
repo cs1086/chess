@@ -277,7 +277,10 @@ const awayLimit = `(data.child('role').val() === 'watch' || ${waiting} ? 60000 :
 // 關房時不能沿用等待室的請出權。開局後搶位未成的 player 也可能還沒轉為觀戰。
 const closingAsHost = all(isHost, `!${roomAfter(3)}.exists()`);
 const unseated = `(data.child('role').val() === 'watch' || (${room}.hasChild('match') && !(${hasSeat('$id')})))`;
-const kickOrExpired = `((${isHost} && ${waiting}) || ${offlineFor('$id', awayLimit)})`;
+// 請出與逾時整理都會移除成員。只有同筆更新請出時間，才能使用房主的請出權。
+const kickedAt = (source: string) => `${source}.child('kicked').child($id).val()`;
+const kick = all(isHost, waiting, `${kickedAt(roomAfter(3))} === now`, `${kickedAt(roomAfter(3))} !== ${kickedAt(room)}`);
+const kickOrExpired = `((${kick}) || ${offlineFor('$id', awayLimit)})`;
 const removeMember = all(
     deleting, 'data.exists()', `($id === ${me} || (${closingAsHost} ? ${unseated} : ${kickOrExpired}))`,
 );

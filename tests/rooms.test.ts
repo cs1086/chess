@@ -160,6 +160,14 @@ test('離線接手只能填自己，依順位延後。新房與尚在線的玩�
     assert.equal(playersAwayFor(r, away, 999999), 0);
 });
 
+test('重連時自己仍顯示逾時，整理不能代替本人離房或房主關房', () => {
+    const [r] = composeRooms({ r: waiting }, { r: { A: members.A, D: members.D } }, users);
+    const now = MEMBER_AWAY_MS + 2000;
+    assert.equal(sweepRoom(r, { A: live, D: offline }, now, 'D'), undefined);
+    assert.equal(sweepRoom(r, { A: offline, D: offline }, now, 'A'), undefined);
+    assert.deepEqual(sweepRoom(r, { A: live, D: offline }, now, 'A'), { 'members/r/D': null });
+});
+
 test('空名單等待房間建立滿一分鐘和時鐘餘裕，避免清掉剛建立的房間', () => {
     const createdAt = 123456;
     const [empty] = composeRooms({ r: { ...waiting, createdAt } }, {}, users);

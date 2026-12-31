@@ -49,6 +49,8 @@ export function sweepRoom(room: Room, users: UserMap, now: number, me: string, m
         const limit = room.activeGameId && member.role === 'player' ? ROOM_ABANDONED_MS : MEMBER_AWAY_MS;
         return memberAwayFor(room, users, id, now) >= limit + MARGIN;
     }).map(([id]) => id);
+    // 整理只在連線時執行。自己的離線資料還沒更新時，不能誤用本人離房或房主關房的權限。
+    if (expired.includes(me)) return;
     if (expired.length === members.length) return removeRoom(room.id, expired);
 
     const changes: Record<string, string | null> = {};
