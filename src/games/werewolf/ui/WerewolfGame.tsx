@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BookOpen, DoorOpen, EyeOff, HeadphoneOff, Headphones, Mic, Moon, Send, Sun, Volume2, VolumeX } from 'lucide-react';
 import { isMuted, setMuted, unlockAudio } from '../../../utils/gameAudio';
+import { readStorage, writeStorage } from '../../../firebase/browser';
 import {
     DEATH_TEXT, ROLE_NAME, canExplode, canSpeak, castVote, chatChannel, checkMarks, chooseOrder, claimCheck, currentSpeaker, endSpeech,
     explode, finishDeath, guardProtect, isAiSeat, isLegacyWerewolf, isSpeechPhase, isVotePhase, knownRole, orderPreview, phaseTitle,
@@ -85,7 +86,7 @@ function Table(props: WerewolfGameProps) {
     const picked = pick.key === turn?.key ? pick.id : '';
     const setPick = (id: string) => setPickState({ key: turn?.key ?? '', id });
     const [modal, setModal] = useState<'rules' | 'exit' | 'role' | 'explode' | null>(() =>
-        me && (s.phase === 'intro' || sessionStorage.getItem('ww_seen') !== gameId) ? 'role' : null);
+        me && (s.phase === 'intro' || readStorage('sessionStorage', 'ww_seen') !== gameId) ? 'role' : null);
     const [hideRole, setHideRole] = useState(false);
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState('');
@@ -93,7 +94,7 @@ function Table(props: WerewolfGameProps) {
     const [muted, setMute] = useState(isMuted);
 
     // 語音：輪到發言（或遺言）的人按住說話；每個人只聽得到現在可以發言的人
-    const [voiceOn, setVoiceOn] = useState(() => localStorage.getItem('ww_voice') !== 'off');
+    const [voiceOn, setVoiceOn] = useState(() => readStorage('localStorage', 'ww_voice') !== 'off');
     const voiceUser = viewer ?? (seatedMe ? undefined : userId);
     const { mesh: voice, status: voiceStatus } = useWerewolfVoice(gameId, voiceUser, !!viewer, voiceOn && connected && s.phase !== 'ended');
     const audibleKey = s.players.filter(p => canSpeak(s, p.id)).map(p => p.id).join('|');
@@ -109,7 +110,7 @@ function Table(props: WerewolfGameProps) {
     }, [voice]);
     const talking = voiceStatus.talking.filter(id => canSpeak(s, id));
     const toggleVoice = () => {
-        localStorage.setItem('ww_voice', voiceOn ? 'off' : 'on');
+        writeStorage('localStorage', 'ww_voice', voiceOn ? 'off' : 'on');
         setVoiceOn(!voiceOn);
     };
 
@@ -209,7 +210,7 @@ function Table(props: WerewolfGameProps) {
                 </section>
                 <section className="ww-seats" aria-label="座位">{s.players.slice(half).map(seat)}</section>
             </main>
-            {modal === 'role' && me && <RoleCard state={s} me={me} onClose={() => { sessionStorage.setItem('ww_seen', gameId); setModal(null); }} />}
+            {modal === 'role' && me && <RoleCard state={s} me={me} onClose={() => { writeStorage('sessionStorage', 'ww_seen', gameId); setModal(null); }} />}
             {modal === 'rules' && <WwRules state={s} onClose={() => setModal(null)} />}
             {modal === 'exit' && (
                 <Confirm title={viewer ? '要離開牌局嗎？' : '要離開觀戰嗎？'} cancel={viewer ? '繼續玩' : '繼續觀戰'} confirm="離開"

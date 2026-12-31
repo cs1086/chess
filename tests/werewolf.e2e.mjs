@@ -2,7 +2,7 @@
 // 狼人殺：電腦補位開局、預設不計時與不開放觀戰、手機版面、觀戰的上帝視角、
 // 兩位真人和電腦打完整局（夜晚行動、上警、發言、投票、遺言）、再來一局、中途離開由電腦接手、
 // 語音（按住說話：只有輪到發言的人送得出聲音、其他人收得到；關掉再開、重新載入後重新連線）。
-import { ui, signIn } from './login.mjs';
+import { ui, signIn, blockGameStorage } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -126,6 +126,7 @@ async function solo() {
     const p = await player('wolf');
     let eye;
     try {
+        await blockGameStorage(p);
         await shot(p, 'lobby');
         await btn(p, '狼人殺').click();
         const form = p.getByRole('dialog');
@@ -146,6 +147,10 @@ async function solo() {
         const mine = await card.locator('[data-role-art]').getAttribute('data-role-art');
         assert.ok(mine, '發身分時有角色圖');
         await btn(card, '我知道了').click();
+        await card.waitFor({ state: 'hidden' });
+        const voiceOn = p.getByRole('button', { name: /語音開啟中/ });
+        await voiceOn.click();
+        await btn(p, '語音已關閉，點一下開啟').waitFor();
         assert.equal(await p.locator('.ww-seat').count(), 12);
         assert.equal(await p.locator('.ww-seat.is-me [data-role-art]').getAttribute('data-role-art'), mine, '自己的座位翻開自己的角色圖');
         const mates = await p.locator('.ww-seat.is-mate').count();
@@ -168,11 +173,13 @@ async function solo() {
         await p.keyboard.press('Escape');
         await p.getByRole('dialog').waitFor({ state: 'hidden' });
 
-        // 手機：重新載入後回到同一局
+        // 儲存被封鎖，重新載入同一局時仍會顯示身分牌，語音回到預設開啟。
         await p.setViewportSize(phone);
         await p.reload();
         await p.locator('.ww-root').waitFor();
-        await closeRoleCard(p);
+        await btn(card, '我知道了').click();
+        await card.waitFor({ state: 'hidden' });
+        await voiceOn.waitFor();
         assert.equal(await p.locator('.ww-seat').count(), 12);
         await shot(p, 'phone');
 

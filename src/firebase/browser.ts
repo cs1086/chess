@@ -11,21 +11,26 @@ export function externalLink(href: string) {
     return url.href;
 }
 
-const SESSION_KICKED_KEY = 'chess_session_kicked';
+type StorageName = 'localStorage' | 'sessionStorage';
 
-export function getKickedPlayer() {
-    try { return sessionStorage.getItem(SESSION_KICKED_KEY); }
+// 瀏覽器可能在取得儲存物件時就丟錯，因此連物件本身也要在 try 內讀取。
+export function readStorage(name: StorageName, key: string) {
+    try { return globalThis[name].getItem(key); }
     catch { return null; }
 }
 
-export function setKickedPlayer(id: string | null) {
+export function writeStorage(name: StorageName, key: string, value: string | null) {
     try {
-        if (id === null) sessionStorage.removeItem(SESSION_KICKED_KEY);
-        else sessionStorage.setItem(SESSION_KICKED_KEY, id);
+        if (value === null) globalThis[name].removeItem(key);
+        else globalThis[name].setItem(key, value);
     } catch {
-        // 分頁儲存不可用時略過標記，讓登入和重新載入照常進行。
+        // 無法保存時，仍使用這一頁的狀態。
     }
 }
+
+const SESSION_KICKED_KEY = 'chess_session_kicked';
+export const getKickedPlayer = () => readStorage('sessionStorage', SESSION_KICKED_KEY);
+export const setKickedPlayer = (id: string | null) => writeStorage('sessionStorage', SESSION_KICKED_KEY, id);
 
 export function loginProblem(error: unknown) {
     const code = (error as { code?: string })?.code;

@@ -1,4 +1,4 @@
-import { ui, url, signIn, landing, loginButton, controlConnection } from './login.mjs';
+import { ui, url, signIn, landing, loginButton, controlConnection, blockGameStorage } from './login.mjs';
 import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -106,12 +106,17 @@ async function local() {
 
 async function computer() {
     const p = await home(desktop,'cpu');
+    await blockGameStorage(p);
     await btn(p,'撞球').click();
     const modal = p.getByRole('dialog');
     await modal.getByLabel('電腦補位').check();
     await btn(modal,'建立房間').click();
     await btn(p,'開始遊戲').click();
     await surface(p).waitFor();
+    const angle = p.locator('.pool-aim span');
+    const before = await angle.innerText();
+    await btn(p,'順時針微調').click();
+    assert.notEqual(await angle.innerText(), before);
     await weak(p);
     await shoot(p);
     await order(p,3);
@@ -119,7 +124,7 @@ async function computer() {
     await btn(p,'認輸並離開').click();
     await btn(p,'建立房間').waitFor();
     await p.close();
-    console.log('線上房間電腦補位與回擊通過');
+    console.log('網站儲存被封鎖時，線上撞球瞄準、出桿與電腦回擊通過');
 }
 
 async function match() {

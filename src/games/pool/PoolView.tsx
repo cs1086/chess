@@ -3,6 +3,7 @@ import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Crosshair, Eye, Flag, M
 import { Modal } from '../../components/Common/Club';
 import { CatBadge } from '../../components/Common/CatBadge';
 import { useCatPeek } from '../../components/Common/catPeek';
+import { writeStorage } from '../../firebase/browser';
 import { isMuted, setMuted, unlockAudio } from '../../utils/gameAudio';
 import { groupOf, onEight, type PoolState } from './game';
 import { canPlace, guide, H, R, W, type Ball, type Point } from './physics';
@@ -228,8 +229,8 @@ function Shot({gameId,state:s,balls,portrait,enabled,myTurn,remote,preview,rolli
     // 重載若比網路同步還快，仍保留這一桿最後的有效瞄準。只存在當前分頁。
     useEffect(() => {
         if (!gameId || !myTurn || !valid) return;
-        sessionStorage.removeItem(draftKey);
-        const save = () => sessionStorage.setItem(draftKey, JSON.stringify({
+        writeStorage('sessionStorage', draftKey, null);
+        const save = () => writeStorage('sessionStorage', draftKey, JSON.stringify({
             ...local, gameId, actor:s.players[s.turn].id, shot:s.shot,
         }));
         window.addEventListener('pagehide', save);

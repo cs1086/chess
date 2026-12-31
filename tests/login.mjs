@@ -45,6 +45,21 @@ export async function signIn(page, id, beforeRegister) {
     assert.equal(await page.evaluate(() => localStorage.getItem('chess_userId')), null);
 }
 
+// 登入後重載大廳，讓 SDK 從初始化起就遇到儲存封鎖。只保留模擬器的登入資料。
+export async function blockGameStorage(page) {
+    await page.addInitScript(uidKey => {
+        for (const method of ['getItem', 'setItem', 'removeItem', 'clear', 'key']) {
+            const original = Storage.prototype[method];
+            Storage.prototype[method] = function (...args) {
+                if (this === localStorage && args[0] === uidKey) return original.apply(this, args);
+                throw new DOMException('Storage disabled', 'SecurityError');
+            };
+        }
+    }, key);
+    await page.reload();
+    await page.getByRole('heading', { name: '遊戲大廳' }).waitFor();
+}
+
 // 中斷頁面和模擬器兩端，讓 onDisconnect 確實執行。重連時再放行新的連線。
 export async function controlConnection(page) {
     let offline = false;

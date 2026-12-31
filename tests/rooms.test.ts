@@ -6,7 +6,9 @@ import {
 import {
     HOST_AWAY_MS, MEMBER_AWAY_MS, ROOM_ABANDONED_MS, TAKEOVER_STEP, playersAwayFor, sweepRoom,
 } from '../src/firebase/roomPresence';
-import { embeddedBrowser, externalLink, getKickedPlayer, loginProblem, setKickedPlayer } from '../src/firebase/browser';
+import {
+    embeddedBrowser, externalLink, getKickedPlayer, loginProblem, readStorage, setKickedPlayer, writeStorage,
+} from '../src/firebase/browser';
 import { zeroStats } from '../src/firebase/accounts';
 import { alreadyScored, scorePatch } from '../src/games/common/stats';
 import { createGomoku } from '../src/games/gomoku/game';
@@ -43,19 +45,24 @@ test('登入環境與提示，LINE 連結保留其他參數和片段', () => {
     assert.match(loginProblem({}), /稍後/);
 });
 
-test('分頁儲存被封鎖或操作失敗時，略過被請出的標記', t => {
-    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
-    t.after(() => {
-        if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
-        else Reflect.deleteProperty(globalThis, 'sessionStorage');
-    });
+test('網站儲存被封鎖或操作失敗時，讀取回傳空值，寫入和刪除不會中斷操作', t => {
     const fail = () => { throw new DOMException('Storage disabled', 'SecurityError'); };
-    for (const descriptor of [{ get: fail }, { value: { getItem: fail, setItem: fail, removeItem: fail } }]) {
-        Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, ...descriptor });
-        setKickedPlayer('A');
-        assert.equal(getKickedPlayer(), null);
-        setKickedPlayer(null);
+    for (const name of ['localStorage', 'sessionStorage'] as const) {
+        const original = Object.getOwnPropertyDescriptor(globalThis, name);
+        t.after(() => {
+            if (original) Object.defineProperty(globalThis, name, original);
+            else Reflect.deleteProperty(globalThis, name);
+        });
+        for (const descriptor of [{ get: fail }, { value: { getItem: fail, setItem: fail, removeItem: fail } }]) {
+            Object.defineProperty(globalThis, name, { configurable: true, ...descriptor });
+            writeStorage(name, 'test', 'on');
+            assert.equal(readStorage(name, 'test'), null);
+            writeStorage(name, 'test', null);
+        }
     }
+    setKickedPlayer('A');
+    assert.equal(getKickedPlayer(), null);
+    setKickedPlayer(null);
 });
 
 test('分頁儲存寫滿後仍能讀取及清除接手標記，無法保存新標記時不丟錯', t => {
