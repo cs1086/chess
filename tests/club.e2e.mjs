@@ -60,7 +60,8 @@ async function loginFlow() {
     }
     for (const interrupted of [false, true]) await tabLogout(interrupted);
     await offlineLogout();
-    console.log('登入、取名、保留名稱、跨分頁與離線登出、內建瀏覽器和 390px 手機檢查通過');
+    await hiddenTab();
+    console.log('登入、取名、保留名稱、跨分頁與離線登出、背景分頁、內建瀏覽器和 390px 手機檢查通過');
 }
 
 async function waitOffline(id) {
@@ -157,6 +158,47 @@ async function offlineLogout() {
         await second.close();
         await clearRoom(room);
     }
+}
+
+async function hiddenTab() {
+    const context = await browser.newContext({ viewport: desktop });
+    const id = 'hidden' + stamp;
+    try {
+        const first = await context.newPage();
+        await signIn(first, id);
+        await btn(first, '登出').click();
+        await btn(first, loginButton).waitFor();
+        await waitOffline(id);
+        const second = await context.newPage();
+        await second.addInitScript(() => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        });
+        await landing(second);
+        await first.bringToFront();
+        // 兩頁都在登入畫面，第一頁登入已經取好 ID 的帳號。
+        await Promise.all([second.waitForEvent('load'), resumeAccount(first, id)]);
+        await btn(first, '登出').waitFor();
+        await second.getByRole('heading', { name: '正在連線', exact: true }).waitFor();
+        const path = 'v2/users/' + id + '/sessionId';
+        const original = await ui.admin(path);
+        await second.waitForTimeout(300);
+        assert.ok(await btn(first, '登出').isVisible());
+        assert.equal(await ui.admin(path), original);
+        const changeVisibility = value => second.evaluate(value => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }, value);
+        await changeVisibility('visible');
+        await btn(second, '登出').waitFor();
+        await btn(first, '在這裡繼續').waitFor();
+        const active = await ui.admin(path);
+        assert.ok(active && active !== original);
+        await changeVisibility('hidden');
+        await second.waitForTimeout(300);
+        assert.ok(await btn(second, '登出').isVisible());
+        assert.equal(await ui.admin(path), active);
+        assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), true);
+    } finally { await context.close(); }
 }
 
 async function player(id, viewport=desktop) {

@@ -89,10 +89,27 @@ function Account({uid, onPractice}: {uid: string; onPractice: () => void}) {
       location.reload();
     }} onLogout={logout} />;
   }
-  return <Player id={id} onPractice={onPractice}/>;
+  return <FirstConnection id={id} onPractice={onPractice}/>;
 }
 
-function Player({id, onPractice}: {id: string; onPractice: () => void}) {
+type PlayerProps = { id: string; onPractice: () => void };
+
+// 共用登入的背景分頁等到第一次可見才接手，已上線的玩家切換分頁時保留連線。
+function FirstConnection(props: PlayerProps) {
+  const [started, setStarted] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    if (started) return;
+    const check = () => {
+      if (document.visibilityState === 'visible') setStarted(true);
+    };
+    document.addEventListener('visibilitychange', check);
+    check();
+    return () => document.removeEventListener('visibilitychange', check);
+  }, [started]);
+  return started ? <Player {...props}/> : <Connection error={null} onLogout={logout}/>;
+}
+
+function Player({id, onPractice}: PlayerProps) {
   const session = useFirebase(id);
   const { user, connected, roomsLoaded, loginError, notice, currentRoom, leaderboard } = session;
   const disabled = useDatabaseHealth(connected);
