@@ -8,12 +8,14 @@ import { goOffline, type Database } from 'firebase/database';
 export function watchAuthConnection(auth: Auth, db: Database) {
     let used: string | undefined;
     let closed = false;
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        goOffline(db);
+    };
     const stop = onIdTokenChanged(auth, user => {
-        if (used && user?.uid !== used && !closed) {
-            closed = true;
-            goOffline(db);
-        }
+        if (used && user?.uid !== used) close();
         used ??= user?.uid;
     });
-    return { get closed() { return closed; }, stop };
+    return { get closed() { return closed; }, close, stop };
 }
