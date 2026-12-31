@@ -27,6 +27,12 @@ function readVersion() {
     try { return localStorage.getItem(versionKey) || '[DEFAULT]'; }
     catch { return version; }
 }
+function writeVersion() {
+    try {
+        localStorage.setItem(versionKey, crypto.randomUUID());
+        return true;
+    } catch { return false; }
+}
 if (!port) version = readVersion();
 
 function createAuth(app: FirebaseApp) {
@@ -134,20 +140,25 @@ export function login() {
     });
 }
 
-export function logout() {
+export async function logout() {
     if (import.meta.env.DEV && port) {
         localStorage.removeItem(testKey);
         disconnectTestUser();
-        return Promise.resolve();
+        return;
     }
     // 舊頁面的按鈕可能比其他分頁的登出通知早到，只跟隨已經換好的版本。
-    if (followVersion()) return Promise.resolve();
-    try {
-        localStorage.setItem(versionKey, crypto.randomUUID());
-    } catch {
-        // 儲存空間已滿時仍可刪除共用登入資料，讓 SDK 通知其他分頁一起登出。
-        return signOut(auth!);
+    if (followVersion()) return;
+    if (!writeVersion()) {
+        // 刪掉登入資料後可能騰出空間。仍要換版本，隔開其他分頁正在核對的舊帳號。
+        const current = auth!;
+        await signOut(current);
+        if (followVersion() || current !== auth) return;
+        if (!writeVersion()) {
+            window.alert('這一頁已登出，但瀏覽器的儲存空間無法寫入。棋聚若還開在其他分頁，請一併關閉。');
+            // 先重建連線，避免下次登入後重新載入時丟失只存在記憶體的帳號。
+            location.reload();
+            return;
+        }
     }
     followVersion();
-    return Promise.resolve();
 }

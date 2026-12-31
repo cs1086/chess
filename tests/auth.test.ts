@@ -77,16 +77,32 @@ async function until(condition: () => boolean, message: string) {
 }
 
 function storage(data: Map<string, string>, changed?: (key: string | null, before: string | null, after: string | null) => void) {
+    const capacity = 8192;
+    const used = () => [...data].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+    let quotaErrors = 0;
     function write(key: string, value: string | null) {
         // 短連線不會累積到 SDK 判定 WebSocket 正常的時間，測試一律使用下方的假 WebSocket。
         if (key === 'firebase:previous_websocket_failure') return;
         const before = data.get(key) ?? null;
         if (before === value) return;
         if (value === null) data.delete(key);
-        else data.set(key, value);
+        else {
+            const growth = before === null ? key.length + value.length : value.length - before.length;
+            if (growth > 0 && used() + growth > capacity) {
+                quotaErrors++;
+                throw new DOMException('Storage full', 'QuotaExceededError');
+            }
+            data.set(key, value);
+        }
         changed?.(key, before, value);
     }
     return {
+        get quotaErrors() { return quotaErrors; },
+        fill() {
+            const key = 'filler';
+            write(key, 'x'.repeat(capacity - used() - key.length));
+            return () => write(key, null);
+        },
         getItem: (key: string) => data.get(key) ?? null,
         setItem: (key: string, value: string) => write(key, value),
         removeItem: (key: string) => write(key, null),
@@ -100,6 +116,7 @@ function storage(data: Map<string, string>, changed?: (key: string | null, befor
 
 function browser(t: TestContext) {
     const data = new Map<string, string>();
+    const alerts: string[] = [];
     const tabs = new Set<EventTarget>();
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const unexpected: string[] = [];
@@ -112,6 +129,7 @@ function browser(t: TestContext) {
 
     function open(options: { check?: Promise<boolean>; practice?: boolean; blocked?: boolean } = {}) {
         const events = new EventTarget();
+        const session = storage(new Map());
         const document = Object.assign(new EventTarget(), { readyState: 'complete', hidden: false, cookie: '' });
         tabs.add(events);
         const local = storage(data, (key, oldValue, newValue) => {
@@ -189,11 +207,15 @@ function browser(t: TestContext) {
             atob, btoa, TextEncoder, TextDecoder, WebSocket: Socket,
             location: Object.assign(new URL('https://chess.invalid/'), { reload() { reloads++; } }),
             navigator: { userAgent: 'Chrome/130.0', onLine: true },
+            alert(message: string) { alerts.push(message); },
             get localStorage() {
                 if (options.blocked) throw new Error('Storage disabled');
                 return local;
             },
-            sessionStorage: storage(new Map()),
+            get sessionStorage() {
+                if (options.blocked) throw new Error('Storage disabled');
+                return session;
+            },
             addEventListener: events.addEventListener.bind(events),
             removeEventListener: events.removeEventListener.bind(events),
             chooseAccount: () => choice,
@@ -225,12 +247,14 @@ function browser(t: TestContext) {
             background() { tabs.delete(events); },
             resume() { tabs.add(events); document.dispatchEvent(new Event('visibilitychange')); },
             clearStorage: local.clear,
-            blockWrites() { local.setItem = () => { throw new Error('Storage full'); }; },
+            fillStorage: local.fill,
+            get quotaErrors() { return local.quotaErrors; },
+            blockWrites() { local.setItem = () => { throw new Error('Writes disabled'); }; },
         };
     }
 
     return {
-        open,
+        open, alerts,
         async settle() {
             await tick();
             await until(() => pending === 0, '分頁仍在互相寫入登入資料');
@@ -246,9 +270,12 @@ for (const scenario of [
     { name: '登出後核對遇到網路錯誤', count: 1, succeed: false, swap: false },
     { name: '登出後立刻換帳號', count: 1, succeed: true, swap: true },
     { name: '三個分頁同時核對', count: 3, succeed: true, swap: false },
+    { name: '儲存已滿，登出後核對成功', count: 1, succeed: true, swap: false, full: true },
+    { name: '儲存已滿，登出後核對遇到網路錯誤', count: 1, succeed: false, swap: false, full: true },
+    { name: '儲存已滿，登出後換帳號', count: 1, succeed: true, swap: true, full: true },
 ]) {
     test('恢復登入期間' + scenario.name + '，舊帳號不會回來', async t => {
-        const { open, settle, users } = browser(t);
+        const { open, settle, users, alerts } = browser(t);
         const a = open();
         await a.ready();
         await a.login('first');
@@ -259,7 +286,13 @@ for (const scenario of [
         for (const tab of restoring) tab.subscribe();
         const pages = [a, ...restoring];
         const connections = pages.map(tab => tab.opened);
+        const freeSpace = scenario.full ? a.fillStorage() : undefined;
         await a.logout();
+        if (freeSpace) {
+            assert.equal(a.quotaErrors, 1, '第一次寫入超過容量，移除登入資料後應能重試成功');
+            // 放行核對前讓舊帳號有空間寫回，確認是登入版本隔開了帳號。
+            freeSpace();
+        }
         if (scenario.swap) await a.login('second');
         await settle();
         for (const tab of pages) {
@@ -270,8 +303,10 @@ for (const scenario of [
         check.release(scenario.succeed);
         await Promise.all(pages.map(tab => tab.ready()));
         await settle();
+        assert.deepEqual(alerts, []);
         assert.deepEqual(users(), scenario.swap ? ['second'] : []);
         for (const [i, tab] of pages.entries()) {
+            if (!scenario.swap) assert.equal(tab.states.at(-1), null);
             assert.equal(tab.current(), scenario.swap ? 'second' : null);
             assert.equal(tab.reloads, scenario.swap ? 1 : 0);
             assert.equal(tab.opened, connections[i], '舊連線不應重開');
@@ -447,8 +482,10 @@ test('原分頁登出後遇到網站資料清空，重用預設 Auth 時仍能�
     assert.deepEqual(users(), ['second']);
 });
 
-test('localStorage 無法存取時仍能開啟、登入與登出', async t => {
-    const { open, settle, users } = browser(t);
+const storageWarning = '這一頁已登出，但瀏覽器的儲存空間無法寫入。棋聚若還開在其他分頁，請一併關閉。';
+
+test('localStorage 和 sessionStorage 都被封鎖時仍能開啟、登入與登出，登出時提示一次', async t => {
+    const { open, settle, users, alerts } = browser(t);
     const a = open({ blocked: true });
     await a.ready();
     assert.equal(a.states.at(-1), null);
@@ -458,12 +495,13 @@ test('localStorage 無法存取時仍能開啟、登入與登出', async t => {
     await settle();
     assert.equal(a.states.at(-1), null);
     assert.equal(a.current(), null);
-    assert.equal(a.reloads, 0);
+    assert.equal(a.reloads, 1);
+    assert.deepEqual(alerts, [storageWarning]);
     assert.deepEqual(users(), []);
 });
 
-test('共用儲存已滿時仍會清除登入，兩頁都先斷線，新頁也不會恢復舊帳號', async t => {
-    const { open, settle, users } = browser(t);
+test('共用儲存完全無法寫入時提示一次，兩頁都先斷線，新頁也不會恢復舊帳號', async t => {
+    const { open, settle, users, alerts } = browser(t);
     const a = open(), b = open();
     await Promise.all([a.ready(), b.ready()]);
     await a.login('first');
@@ -478,13 +516,14 @@ test('共用儲存已滿時仍會清除登入，兩頁都先斷線，新頁也�
     a.blockWrites();
     await a.logout();
     await settle();
+    assert.deepEqual(alerts, [storageWarning]);
     for (const tab of [a, b]) {
         assert.equal(tab.states.at(-1), null);
         assert.equal(tab.current(), null);
         assert.equal(tab.opened, 1);
         assert.equal(tab.closed, 1);
         assert.ok(!tab.actions.includes('unauth'));
-        assert.equal(tab.reloads, 0);
+        assert.equal(tab.reloads, tab === a ? 1 : 0);
     }
     assert.deepEqual(users(), []);
     const fresh = open();
