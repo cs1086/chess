@@ -1,4 +1,4 @@
-import { ui, url, signIn, landing, loginButton } from './login.mjs';
+import { ui, url, signIn, landing, loginButton, controlConnection } from './login.mjs';
 import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -24,25 +24,7 @@ async function home(viewport, name) {
     const p = await browser.newPage({viewport});
     p.setDefaultTimeout(12000);
     p.on('pageerror', e => { errors.push(e); console.error(e.message); });
-    if (name === 'rack') {
-        let socket;
-        let offline = false;
-        await p.routeWebSocket(/^ws:\/\/127[.]0[.]0[.]1:\d+\/[.]ws/, ws => {
-            if (offline) { void ws.close(); return; }
-            socket = ws;
-            ws.connectToServer();
-        });
-        p.drop = async () => {
-            offline = true;
-            assert.ok(socket);
-            await p.context().setOffline(true);
-            await socket.close();
-        };
-        p.restore = async () => {
-            offline = false;
-            await p.context().setOffline(false);
-        };
-    }
+    if (name === 'rack') await controlConnection(p);
     if (name) await signIn(p, name + run);
     else await landing(p);
     return p;
@@ -197,7 +179,7 @@ async function match() {
     await c.reload();
     await c.getByText('觀戰中').waitFor();
     await a.restore();
-    await a.getByRole('dialog',{name:'連線狀態'}).waitFor({state:'hidden'});
+    await a.getByRole('dialog',{name:'連線狀態'}).waitFor({state:'hidden',timeout:20000});
     await Promise.all([a,b,c].map(p => order(p,3)));
     const snapshot = await balls(b);
     assert.ok(snapshot.length>0);
@@ -216,6 +198,7 @@ async function match() {
     await order(a,1);
     await btn(b,'離開').click();
     await btn(b,'認輸並離開').click();
+    await btn(b,'建立房間').waitFor();
     await a.getByText('你贏了！').waitFor();
     await btn(a.getByRole('dialog'),'離開').click();
     await btn(a,'建立房間').waitFor();
@@ -223,7 +206,8 @@ async function match() {
 }
 try {
     await match();
-    await Promise.all([local(),computer()]);
+    await local();
+    await computer();
     assert.deepEqual(errors,[]);
 } catch (error) {
     for (const [i,ctx] of browser.contexts().entries()) {

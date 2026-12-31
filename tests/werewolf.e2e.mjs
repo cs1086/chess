@@ -62,17 +62,17 @@ async function act(p, name, said, snapped = new Set()) {
     try {
         if (await btn(panel, '先點選目標').count() || await btn(panel, '先點選座位').count()) {
             await snap(await btn(panel, '先點選目標').count() ? 'night' : 'vote');
-            if (await btn(panel, '空守').count()) return press('空守');
+            if (await btn(panel, '空守').count()) return await press('空守');
             if (await pickSeat()) {
                 const go = panel.getByRole('button', { name: /^(擊殺|查驗|守護|投給) \d+ 號$/ }).first();
                 await go.click({ timeout: 1500 });
                 return 'target';
             }
         }
-        if (await btn(panel, '都不用').count()) { await snap('witch'); return press('都不用'); }
+        if (await btn(panel, '都不用').count()) { await snap('witch'); return await press('都不用'); }
         if (await has('上警')) {
             const mine = await panel.getByText(/你選擇/).count();
-            if (!mine) { await snap('signup'); return press(name === 'host' ? '上警' : '不上警'); }
+            if (!mine) { await snap('signup'); return await press(name === 'host' ? '上警' : '不上警'); }
         }
         if (await has('結束發言')) {
             const text = `${name} 第 ${said.length + 1} 次發言：我是好人。`;
@@ -81,7 +81,7 @@ async function act(p, name, said, snapped = new Set()) {
             await p.locator('.ww-bubble.is-mine').filter({ hasText: text }).waitFor();
             said.push(text);
             await snap('speech');
-            return press('結束發言');
+            return await press('結束發言');
         }
         const order = panel.getByRole('button', { name: /^從 \d+ 號開始/ }).first();
         if (await order.count()) { await snap('order'); await order.click({ timeout: 1500 }); return 'order'; }
@@ -90,10 +90,11 @@ async function act(p, name, said, snapped = new Set()) {
             const text = `${name} 的遺言`;
             await p.getByLabel('發言內容').fill(text);
             await btn(p, '送出發言').click({ timeout: 1500 });
+            await p.locator('.ww-bubble.is-mine').filter({ hasText: text }).waitFor();
             said.push(text);
-            return press('結束遺言');
+            return await press('結束遺言');
         }
-        if (await has('完成')) return press('完成');
+        if (await has('完成')) return await press('完成');
     } catch {
         // 局面剛好變了（電腦先動、換階段）：下一輪再看
     }
@@ -391,12 +392,14 @@ async function voice() {
             await sleep(250);
         }
         assert.ok(checked.size >= 1, '至少一位真人輪到發言並用語音說話');
-        await btn(c, '離開').click();
-        await btn(c.getByRole('alertdialog'), '離開').click();
         const result = a.getByRole('dialog', { name: '遊戲結束' });
         if (await result.isVisible()) {
+            // 結算視窗開啟時，觀戰者從視窗離開，不會出現中途離開的確認框。
+            await btn(c.getByRole('dialog', { name: '遊戲結束' }), '離開觀戰').click();
             await btn(result, '回到房間').click();
         } else {
+            await btn(c, '離開').click();
+            await btn(c.getByRole('alertdialog'), '離開').click();
             await btn(b, '離開').click();
             await btn(b.getByRole('alertdialog'), '離開').click();
             await btn(b, '建立房間').waitFor();

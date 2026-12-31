@@ -39,3 +39,24 @@ export async function signIn(page, id, beforeRegister) {
     await page.getByRole('heading', { name: '遊戲大廳' }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('chess_userId')), null);
 }
+
+// 中斷頁面和模擬器兩端，讓 onDisconnect 確實執行。重連時再放行新的連線。
+export async function controlConnection(page) {
+    let offline = false;
+    let client, server;
+    await page.routeWebSocket(/^ws:\/\/127[.]0[.]0[.]1:\d+\/[.]ws/, ws => {
+        if (offline) { void ws.close(); return; }
+        client = ws;
+        server = ws.connectToServer();
+    });
+    page.drop = async () => {
+        assert.ok(client && server);
+        offline = true;
+        await page.context().setOffline(true);
+        await Promise.all([client.close(), server.close()]);
+    };
+    page.restore = async () => {
+        offline = false;
+        await page.context().setOffline(false);
+    };
+}

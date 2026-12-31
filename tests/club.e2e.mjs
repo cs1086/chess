@@ -1,6 +1,6 @@
 import { playStep } from './playStep.mjs';
 // Run against Vite with VITE_DB_EMULATOR_PORT set. Never enter an ID on a live site.
-import { ui, url, signIn, landing, loginButton, startLogin } from './login.mjs';
+import { ui, url, signIn, landing, loginButton, startLogin, controlConnection } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -23,6 +23,7 @@ async function loginFlow() {
             await btn(p, '玩法說明').click();
             await btn(p.getByRole('dialog'), '知道了').click();
             await btn(p, '五子棋').click();
+            await p.getByRole('dialog', { name: /五子棋/ }).waitFor();
             await p.keyboard.press('Escape');
             await startLogin(p);
             await shot(p, 'id-' + viewport.width);
@@ -89,26 +90,7 @@ async function player(id, viewport=desktop) {
     page.setDefaultTimeout(8500);
     page.on('pageerror', e => {errors.push(e);console.error(id,e.message)});
     page.on('console', m => {if(m.type()==='error') console.error(id,m.text().slice(0,300))});
-    if (id==='host') {
-        // Break just the emulator socket, keeping the dev server connected.
-        let interrupted = false;
-        let socket;
-        await page.routeWebSocket(/^ws:\/\/127[.]0[.]0[.]1:\d+\/[.]ws/, ws => {
-            if (interrupted) { void ws.close(); return; }
-            socket = ws;
-            ws.connectToServer();
-        });
-        page.drop = async () => {
-            assert.ok(socket);
-            interrupted=true;
-            await page.context().setOffline(true);
-            await socket.close();
-        };
-        page.restore = async () => {
-            interrupted=false;
-            await page.context().setOffline(false);
-        };
-    }
+    if (id==='host') await controlConnection(page);
     await signIn(page, id + stamp);
     return page;
 }
@@ -245,6 +227,7 @@ async function multiplayer() {
         await btn(c,'離開觀戰').first().click();
         await btn(b,'離開').click();
         await btn(b,'認輸並離開').click();
+        await btn(b,'建立房間').waitFor();
         await btn(a,'回到房間').click();
         await btn(a,'離開房間').click();
         await btn(a,'登出').click();
