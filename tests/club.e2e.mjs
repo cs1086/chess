@@ -62,6 +62,7 @@ async function loginFlow() {
     await offlineLogout();
     await hiddenTab();
     await fullSessionTakeover();
+    await deniedLeave();
     console.log('登入、取名、保留名稱、跨分頁與離線登出、背景分頁、分頁儲存已滿時換裝置、內建瀏覽器和 390px 手機檢查通過');
 }
 
@@ -93,6 +94,38 @@ async function clearRoom(room) {
     if (!room) return;
     await ui.admin('v2/members/' + room, null);
     await ui.admin('v2/rooms/' + room, null);
+}
+
+async function deniedLeave() {
+    const page = await browser.newPage({ viewport: desktop });
+    const id = 'leave' + stamp;
+    let room, attempts = 0;
+    page.on('pageerror', error => errors.push(error));
+    page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+        if (room && payload.toString().includes('"members/' + room + '/' + id + '":null')) attempts++;
+    }));
+    try {
+        await signIn(page, id);
+        room = await openRoom(page, id);
+        const account = 'v2/accounts/' + await page.evaluate(() => localStorage.getItem('chess_emulator_uid'));
+        // 暫用房外身分，保留大廳讀權，讓模擬器逐次拒絕離房寫入。
+        await ui.admin(account, '旁人');
+        try {
+            await btn(page, '離開房間').click();
+            await page.getByText('牌局已變更，請重新確認是否離開', { exact: true }).waitFor();
+            assert.equal(attempts, 5);
+            await btn(page, '離開房間').waitFor();
+            await checkSeat(room, id);
+        } finally { await ui.admin(account, id); }
+        await btn(page, '離開房間').click();
+        await btn(page, '建立房間').waitFor();
+        assert.equal(attempts, 6);
+        assert.equal(await ui.admin('v2/rooms/' + room), null);
+        assert.equal(await ui.admin('v2/members/' + room), null);
+    } finally {
+        await page.close();
+        await clearRoom(room);
+    }
 }
 
 async function tabLogout(interrupted) {
