@@ -113,3 +113,26 @@ test('連線期間立即登出，尚未完成的上線交易不會讓玩家留�
         } finally { session.close(); }
     }
 });
+
+test('上線確認後立刻登出，重建玩家監聽前也會寫入離線', { timeout: 15000 }, async t => {
+    const db = client('confirmed');
+    const id = '剛上線';
+    await registerPlayer(db, 'confirmed', id);
+    await new Promise<void>((resolve, reject) => {
+        const session = watchPlayer(db, id, 'confirmed-session', false, {
+            setUser() {},
+            setConnected(connected) {
+                // 在上線交易完成的同一個回呼內登出，不等新的監聽填回快取。
+                if (connected) resolve(session.logout());
+            },
+            setServerOffset() {},
+            setLoginError(error) { if (error) reject(new Error(error)); },
+            onKicked() { reject(new Error('工作階段被接手')); },
+        });
+        t.after(session.close);
+    });
+    const isOnline = () => admin('v2/users/' + id + '/isOnline');
+    assert.equal(await isOnline(), false, '上線確認後立刻登出仍在線上');
+    await delay(300);
+    assert.equal(await isOnline(), false, '登出後又上線');
+});

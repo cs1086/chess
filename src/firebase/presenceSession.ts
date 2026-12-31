@@ -115,7 +115,9 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
             if (!connected) return settle(onDisconnect(userRef).cancel());
             // 上線交易可能還在等確認。同一路徑的離線交易會排在它之後，只更新自己的工作階段。
             await settle(runTransaction(userRef, profile => {
-                if (profile?.sessionId !== sessionId) return;
+                // 上線交易結束後，新的監聽可能還沒拿到資料。先讓伺服器核對空值。
+                if (!profile) return null;
+                if (profile.sessionId !== sessionId) return;
                 return { ...profile, isOnline: false, lastOnline: serverTimestamp() };
             }, { applyLocally: false }));
             await settle(onDisconnect(userRef).cancel());
