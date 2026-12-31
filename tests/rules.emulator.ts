@@ -1182,3 +1182,32 @@ test('非當局的牌局可清理，房間消失後不再開放語音或手牌',
     await erase(outside, 'voice/r');
     await erase(outside, 'games/r');
 });
+
+test('結果原因即使和牌局相同，也必須是 1 至 64 字的文字', async () => {
+    for (const reason of [null, 12, '', '字'.repeat(65)]) {
+        await playing(ended());
+        await admin('v2/games/r/g/end/reason', reason);
+        const patch = score('five');
+        patch['results/r/g'] = { winner: '甲', loser: '乙', ...(reason === null ? {} : { reason }) };
+        await denied(write(a, patch));
+        assert.equal(await admin('v2/results/r/g'), null);
+        assert.equal(await admin('v2/users/甲/wins'), 0);
+    }
+});
+
+test('兩房局號相同時，同一人的勝場或敗場不能只記一次', async () => {
+    for (const winner of [0, 1] as const) {
+        await playing(finish(start(), winner, 'five', 1200));
+        const second = createGomoku([seat('甲'), seat('候')], {}, 500);
+        await admin('v2/rooms/s', { ...lobby(), match: { gameId: 'g', seats: { 甲: true, 候: true } } });
+        await admin('v2/members/s', { 甲: person(), 候: person() });
+        await admin('v2/games/s/g', finish(second, winner, 'five', 1200));
+        const firstScore = winner === 0 ? score('five') : score('five', '乙', '甲');
+        const nextScore = winner === 0 ? score('five', '甲', '候', 'g', 's') : score('five', '候', '甲', 'g', 's');
+        // 合併後甲只加一次，last 也只能對應其中一局。
+        await denied(write(a, { ...firstScore, ...nextScore }));
+        await write(a, firstScore);
+        await write(a, nextScore);
+        assert.equal(await read(a, 'users/甲/' + (winner === 0 ? 'wins' : 'losses')), 2);
+    }
+});
