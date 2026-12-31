@@ -7,9 +7,8 @@ export interface UserProfile {
   runaways: number;
   rejections: number;
   lastOnline: number;
-  inChatRoom: boolean;
   isOnline: boolean;
-  activeGameId?: string;
+  last?: { room: string; game: string };
   sessionId?: string;
   isReady?: boolean;
 }
@@ -46,12 +45,20 @@ export type GameType =
   | 'mahjong'
   | 'werewolf';
 
+export interface Member {
+  role: 'player' | 'watch';
+  at: number;
+  ready?: string;
+}
+
 export interface Room {
   id: string;
-  messages?: Record<string, ChatMessage>;
+  members: Record<string, Member>;
+  rev: number;
+  closed?: string;
   hostId: string;
   gameType: GameType;
-  password?: string;
+  locked: boolean;
   allowSpectators: boolean;
   fillWithBots: boolean;
   players: UserProfile[];
@@ -62,7 +69,7 @@ export interface Room {
   createdAt: number;
   name?: string; // Optional room name
   activeGameId?: string;
-  /** 被房主請出的人（id → 時間），讓被請出的人知道原因；再加入時移除 */
+  /** 被房主請出的人（id → 時間），讓被請出的人知道原因；只採用晚於加入時間的紀錄 */
   kicked?: Record<string, number>;
   /** 遊戲設定（時間、電腦棋力、規則變體），見 games/options.ts */
   options?: Record<string, string>;

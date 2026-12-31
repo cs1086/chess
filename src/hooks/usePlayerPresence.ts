@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { watchPlayer } from '../firebase/presenceSession';
-import { db } from '../firebase/config';
+import { db, logout as signOut } from '../firebase/config';
 import type { UserProfile } from '../types';
 
 export const SESSION_KICKED_KEY = 'chess_session_kicked';
-export const USER_ID_KEY = 'chess_userId';
 
 export function usePlayerPresence(id: string | null, isAdmin: boolean) {
     const [sessionId] = useState(() => Math.random().toString(36).slice(2));
@@ -32,9 +31,7 @@ export function usePlayerPresence(id: string | null, isAdmin: boolean) {
 
     const logout = async () => {
         await session.current?.logout();
-        localStorage.removeItem(USER_ID_KEY);
-        sessionStorage.removeItem(SESSION_KICKED_KEY);
-        window.location.reload();
+        await signOut();
     };
 
     return { user, connected, loginError, logout, serverOffset };

@@ -1,9 +1,10 @@
+import { ui, url, signIn, landing, loginButton } from './login.mjs';
 import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
+await ui.reset();
 const browser = await chromium.launch({channel:'chrome',headless:true});
-const url = 'http://127.0.0.1:5390/chess/';
 const output = 'tests/.build/screens';
 await mkdir(output, {recursive:true});
 const run = Date.now().toString(36);
@@ -42,13 +43,8 @@ async function home(viewport, name) {
             await p.context().setOffline(false);
         };
     }
-    await p.goto(url);
-    await p.locator('[data-emulator]').waitFor();
-    if (name) {
-        await p.getByLabel('玩家 ID').fill(name+run);
-        await btn(p,'進入大廳').click();
-        await p.getByRole('heading',{name:'遊戲大廳'}).waitFor();
-    }
+    if (name) await signIn(p, name + run);
+    else await landing(p);
     return p;
 }
 
@@ -108,7 +104,7 @@ async function local() {
     await screen(p,'Wide');
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
-    await btn(p,'進入大廳').waitFor();
+    await btn(p,loginButton).waitFor();
     for (const width of [320,390,391,393]) {
         await p.setViewportSize({...phone,width});
         await p.goto(url+'?practice=pool');
@@ -121,7 +117,7 @@ async function local() {
     await btn(p,'同機雙人').waitFor();
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
-    await btn(p,'進入大廳').waitFor();
+    await btn(p,loginButton).waitFor();
     await p.close();
     console.log('單機電腦出桿、同機輪流與橫向操作通過');
 }

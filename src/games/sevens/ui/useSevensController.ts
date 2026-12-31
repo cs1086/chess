@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import { ref, runTransaction, serverTimestamp } from 'firebase/database';
+import { serverTimestamp } from 'firebase/database';
 import { nextTurnStamp, tableTurnStart } from '../../../utils/tableClock';
+import { transactGame } from '../../../firebase/gameSync';
 import { db } from '../../../firebase/config';
 import { setMatchStatus } from '../../../firebase/setMatchStatus';
 import { toFirebaseValue } from '../../../utils/firebaseValue';
@@ -40,7 +41,7 @@ export async function commitSevensAction(
 ): Promise<SevensGameState | null> {
     const run: { before?: SevensGameState; after?: SevensGameState } = {};
     try {
-        const result = await runTransaction(ref(db, `games/${gameId}`), (current: unknown) => {
+        const result = await transactGame(db, gameId, (current: unknown) => {
             run.before = undefined;
             run.after = undefined;
             if (!current) return current; // 本機還沒有資料：SDK 會拿伺服器上的值重試
@@ -54,7 +55,7 @@ export async function commitSevensAction(
         if (!result.committed || !before || !after) return null;
         // 房間狀態跟著「一場」走：局與局之間仍是進行中（大廳顯示觀戰），整場打完才算結束
         if (roomId && isMatchOver(before) !== isMatchOver(after)) {
-            await setMatchStatus(roomId, gameId, isMatchOver(after) ? 'ended' : 'playing');
+            await setMatchStatus(db, roomId, gameId, isMatchOver(after) ? 'ended' : 'playing');
         }
         return after;
     } catch (err) {

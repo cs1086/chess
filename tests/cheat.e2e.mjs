@@ -1,14 +1,15 @@
 // Run against Vite with VITE_DB_EMULATOR_PORT set. Never enter an ID on a live site.
 // 貓哥：只有「人馬王」點了才有作弊。有隱藏資訊的七款是透視，其他五款是電腦提示最佳走法；
 // 開關只存在這台瀏覽器。別的玩家點貓哥只會喵一聲。
+import { ui, signIn } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 
 const output = 'tests/.build/screens';
 await mkdir(output, { recursive: true });
+await ui.reset();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-const url = 'http://127.0.0.1:5390/chess/';
 const BOSS = '人馬王';
 const stamp = Date.now().toString(36);
 const desktop = { width: 1280, height: 800 };
@@ -25,11 +26,7 @@ async function login(id, viewport = desktop) {
     p.setDefaultTimeout(10000);
     p.on('pageerror', e => { errors.push(e); console.error(id, e.message); });
     p.on('console', m => { if (m.type() === 'error') console.error(id, m.text().slice(0, 300)); });
-    await p.goto(url);
-    await p.locator('[data-emulator]').waitFor();
-    await p.getByLabel('玩家 ID').fill(id);
-    await btn(p, '進入大廳').click();
-    await p.getByRole('heading', { name: '遊戲大廳' }).waitFor();
+    await signIn(p, id);
     return p;
 }
 

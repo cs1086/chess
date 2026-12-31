@@ -1,5 +1,5 @@
 import type { Room, UserProfile } from '../types';
-import { hostChange } from './roomLifecycle';
+import { removeRoom, sortedMembers } from './roomLifecycle';
 
 /** 房主離線超過這麼久，房主交給房間裡還在線上的玩家（電腦玩家由房主的瀏覽器代打，不能停） */
 export const HOST_AWAY_MS = 20_000;
@@ -37,36 +37,28 @@ export function playersAwayFor(room: Room, users: UserMap, now: number): number 
     return Math.min(...humans.map(p => memberAwayFor(room, users, p.id, now)));
 }
 
-/**
- * 整理一個房間：回傳 undefined 表示不用改、null 表示刪掉房間、其他是改好的房間。
- * 純函式，transaction 裡用資料庫最新的房間再算一次。
- */
-export function sweepRoom(room: Room, users: UserMap, now: number): Room | null | undefined {
-    const away = (id: string) => memberAwayFor(room, users, id, now);
-    let changed = false;
+// 扣除時鐘誤差。即使同時發現缺席，也依入座順序錯開接手時間。
+const MARGIN = 1500;
+export const TAKEOVER_STEP = 4000;
 
-    const spectators = room.spectators.filter(s => away(s.id) < MEMBER_AWAY_MS);
-    if (spectators.length !== room.spectators.length) changed = true;
+export function sweepRoom(room: Room, users: UserMap, now: number, me: string, missingSince = now) {
+    const members = sortedMembers(room.members);
+    // 房間與名單分開訂閱。剛建立的房間可能還沒有收到第一份名單。
+    if (!members.length && now - room.createdAt < MEMBER_AWAY_MS + MARGIN) return;
+    const expired = members.filter(([id, member]) => {
+        const limit = room.activeGameId && member.role === 'player' ? ROOM_ABANDONED_MS : MEMBER_AWAY_MS;
+        return memberAwayFor(room, users, id, now) >= limit + MARGIN;
+    }).map(([id]) => id);
+    if (expired.length === members.length) return removeRoom(room.id, expired);
 
-    let players = room.players;
-    if (room.status === 'waiting') {
-        players = room.players.filter(p => isBotId(p.id) || away(p.id) < MEMBER_AWAY_MS);
-        if (players.length !== room.players.length) changed = true;
-        if (!players.some(p => !isBotId(p.id))) return null; // 等開局的房間沒有人了
-    } else if (playersAwayFor(room, users, now) >= ROOM_ABANDONED_MS) {
-        return null; // 開局了但玩家早就全部離開：沒有人能讓牌局繼續
+    const changes: Record<string, string | null> = {};
+    for (const id of expired) changes['members/' + room.id + '/' + id] = null;
+    const rank = room.players.filter(p => users[p.id]?.isOnline && p.id !== room.hostId)
+        .findIndex(p => p.id === me);
+    const hasHost = room.members[room.hostId]?.role === 'player';
+    const elapsed = hasHost ? memberAwayFor(room, users, room.hostId, now) - HOST_AWAY_MS - MARGIN : now - missingSince;
+    if (rank >= 0 && elapsed >= rank * TAKEOVER_STEP) {
+        changes['rooms/' + room.id + '/hostId'] = me;
     }
-
-    let hostId = room.hostId;
-    const hasHost = players.some(p => p.id === hostId);
-    if (!hasHost || away(hostId) >= HOST_AWAY_MS) {
-        const next = players.find(p => !isBotId(p.id) && away(p.id) === 0)
-            ?? (!hasHost ? players.find(p => !isBotId(p.id)) : undefined);
-        if (next && next.id !== hostId) {
-            hostId = next.id;
-            changed = true;
-        }
-    }
-
-    return changed ? { ...room, players, spectators, ...hostChange(room, hostId) } : undefined;
+    return Object.keys(changes).length ? changes : undefined;
 }

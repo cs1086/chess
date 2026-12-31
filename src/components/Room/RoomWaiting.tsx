@@ -48,7 +48,7 @@ export function RoomWaiting({
             <div className="room-top row">
                 <Piece game={room.gameType}/>
                 <div><h1>{GAME_CONFIGS[room.gameType].name.split(' ')[0]}</h1>
-                    <p>{room.name} · {room.allowSpectators ? '開放觀戰' : '不開放觀戰'}{room.password && ' · 密碼房'}</p></div>
+                    <p>{room.name} · {room.allowSpectators ? '開放觀戰' : '不開放觀戰'}{room.locked && ' · 密碼房'}</p></div>
             </div>
             <div className="layout">
                 <div className="stack">

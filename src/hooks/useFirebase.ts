@@ -1,47 +1,47 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { ref, set, onValue, push, update, remove, runTransaction, serverTimestamp } from 'firebase/database';
+import type { DataSnapshot } from 'firebase/database';
 import { db } from '../firebase/config';
-import type { UserProfile, ChatMessage, Room, GameType, MahjongGameState, BigTwoGameState } from '../types';
-import { createMahjongGame, getNextRoundInfo, normalizeMahjongState, setAutoPlay, toFirebaseValue } from '../utils/mahjongEngine';
+import type { ChatMessage, Room, GameType, MahjongGameState, BigTwoGameState } from '../types';
+import { createMahjongGame, getNextRoundInfo, normalizeMahjongState, setAutoPlay } from '../utils/mahjongEngine';
 import { commitMahjongAction } from './useMahjongController';
 import { createBigTwoGame, isLegacyBigTwo, isMatchOver as isBigTwoMatchOver, normalizeBigTwoState, setAutoPlay as setBigTwoAutoPlay } from '../utils/bigTwoEngine';
 import { commitBigTwoAction } from './useBigTwoController';
 import { boardModuleFor } from '../games/registry';
-import { LEVEL_OPTION, hasOptions, resolveOptions, tableSizeOf } from '../games/options';
+import { tableSizeOf } from '../games/options';
 import {
-    createSevensGame, isLegacySevens, isMatchOver as isSevensMatchOver, normalizeSevensState, optionsFromRoom,
+    createSevensGame, isLegacySevens, isMatchOver as isSevensMatchOver, normalizeSevensState,
     setAutoPlay as setSevensAutoPlay, type SevensGameState
 } from '../games/sevens';
 import { commitSevensAction } from '../games/sevens/ui/useSevensController';
-import { commitBoardAction } from '../games/common/useBoardController';
+import { commitBoardAction, recordBoardResult } from '../firebase/board';
+import { alreadyScored } from '../games/common/stats';
 import { nextSeries, resign as resignBoard, sideOf, swappedSeats } from '../games/common/envelope';
 import type { AnyBoardState } from '../games/common/types';
-import { GAME_CONFIGS } from '../utils/gameConfig';
+import { createMatch } from '../games/createMatch';
 import { useRoomJanitor } from './useRoomJanitor';
-import { awayFor, playersAwayFor, LOBBY_HIDE_MS, BIG_TWO_AWAY_MS, type UserMap } from '../firebase/roomPresence';
-import { usePlayerPresence } from './usePlayerPresence';
-import {
-    changeSettings, enterRoom, findRoom, leaveMember, normalizeRoom, publishGame,
-    rematchSeats, returnToWaiting, roomMember, sameSettings,
-} from '../firebase/roomLifecycle';
+import { awayFor, playersAwayFor, LOBBY_HIDE_MS, BIG_TWO_AWAY_MS } from '../firebase/roomPresence';
+import { usePlayerPresence, SESSION_KICKED_KEY } from './usePlayerPresence';
+import { rematchSeats } from '../firebase/roomLifecycle';
+import { watchLobby, watchGame, watchChat, type LobbyData } from '../firebase/subscriptions';
+import { settle } from '../firebase/presenceSession';
+import { resetStats } from '../firebase/accounts';
+import * as actions from '../firebase/roomActions';
 import { readAim, type Aim } from '../games/pool/match';
-import { createPool, normalizePool, type PoolState } from '../games/pool/game';
+import { normalizePool, type PoolState } from '../games/pool/game';
 import { setMatchStatus } from '../firebase/setMatchStatus';
 import {
     createShowHandGame, isLegacyShowHand, isMatchOver as isShowHandMatchOver, leaveSeat,
-    normalizeShowHandState, rulesFromRoom, type ShowHandGameState
+    normalizeShowHandState, type ShowHandGameState
 } from '../games/showhand';
 import { commitShowHandAction } from '../games/showhand/ui/useShowHandController';
 // 狼人殺：大廳只需要讀取牌局；流程（開局、離開）和牌桌畫面在用到時才下載
-import { MAX_PLAYERS as WEREWOLF_MAX, MIN_PLAYERS as WEREWOLF_MIN } from '../games/werewolf/roles';
 import {
     isLegacyWerewolf, isMatchOver as isWerewolfMatchOver, normalizeWerewolfChat, normalizeWerewolfState,
 } from '../games/werewolf/normalize';
-import { rulesFromRoom as werewolfRulesFromRoom } from '../games/werewolf/rules';
 import type { WwChat, WwState } from '../games/werewolf/types';
 const loadWerewolf = () => Promise.all([import('../games/werewolf/engine'), import('../games/werewolf/ui/commit')]);
 
-export { SESSION_KICKED_KEY, USER_ID_KEY } from './usePlayerPresence';
+export { SESSION_KICKED_KEY };
 export interface Notice { id: number; text: string }
 const ADMIN_ID = 'mouse530';
 
@@ -59,17 +59,23 @@ interface GameSnapshot {
     werewolf?: { state: WwState; chat: WwChat[] };
 }
 
-export const useFirebase = (initialUserId: string | null) => {
-    const isAdmin = initialUserId === ADMIN_ID;
-    const { connected, user, serverOffset, loginError, logout } = usePlayerPresence(initialUserId, isAdmin);
+export const useFirebase = (userId: string) => {
+    const isAdmin = userId === ADMIN_ID;
+    const { connected, user, serverOffset, loginError, logout: signOut } = usePlayerPresence(userId, isAdmin);
     const [readError, setReadError] = useState<string | null>(null);
-    const userId = user?.id;
-    const [leaderboard, setLeaderboard] = useState<UserProfile[]>([]);
     const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
-    // Room System States
-    const [rooms, setRooms] = useState<Room[]>([]);
-    // 房間是唯一的對局來源。另一人回到等待室、被請出、換盤時，立刻停止使用前一盤的資料。
-    const currentRoom = useMemo(() => userId ? findRoom(rooms, userId) : null, [rooms, userId]);
+    const [chat, setChat] = useState<{ room: string; messages: ChatMessage[] }>();
+    const [lobby, setLobby] = useState<LobbyData | null>(null);
+    const feed = useRef<ReturnType<typeof watchLobby> | null>(null);
+    const rooms = lobby?.rooms ?? [];
+    const currentRoom = lobby?.current ?? null;
+    const usersLoaded = !!lobby;
+    const roomsLoaded = !!lobby;
+    const allUsers = useMemo(() => lobby?.users ?? {}, [lobby]);
+    const leaderboard = useMemo(() => Object.entries(allUsers)
+        .filter(([id, u]) => u && id !== ADMIN_ID && u.wins + u.losses > 0)
+        .map(([id, profile]) => ({ ...profile, id, name: id }))
+        .sort((a, b) => b.wins - a.wins).slice(0, 10), [allUsers]);
     const currentGameId = currentRoom && currentRoom.status !== 'waiting' ? currentRoom.activeGameId ?? null : null;
     const game = snapshot?.id === currentGameId ? snapshot : null;
     const boardState = game?.board ?? null;
@@ -80,306 +86,100 @@ export const useFirebase = (initialUserId: string | null) => {
     const werewolfState = game?.werewolf?.state ?? null;
     const werewolfChat = game?.werewolf?.chat;
     const seated = currentRoom?.players.some(p => p.id === userId) ?? false;
-    const entering = useRef(false);
-    const starting = useRef(false);
-
-    // 線上狀態（大廳整理房間、大老二斷線代打用）
-    const [allUsers, setAllUsers] = useState<UserMap>({});
-    /** 每個玩家最新的戰績（房間裡顯示用；房間名單裡的戰績是加入房間當下複製的，不會更新） */
-    const [records, setRecords] = useState<Record<string, { wins: number; losses: number }>>({});
-    const [usersLoaded, setUsersLoaded] = useState(false);
-    const [roomsLoaded, setRoomsLoaded] = useState(false);
+    const busy = useRef(false);
     const [clock, setClock] = useState(() => Date.now());
     const [notice, setNotice] = useState<Notice | null>(null);
     const notify = useCallback((text: string) => setNotice({ id: Date.now(), text }), []);
     const clearNotice = useCallback(() => setNotice(null), []);
-    /** 自己正在離開的房間：房間監聽看到自己不在裡面時，不要誤報「被請出房間」 */
-    const leavingRoomRef = useRef<string | null>(null);
-    const lastRoomRef = useRef<string | null>(null);
     useEffect(() => {
         const timer = setInterval(() => setClock(Date.now()), 5000);
         return () => clearInterval(timer);
     }, []);
 
-    // 戰績與線上狀態。登入前的排行榜也使用此訂閱。
+    const active = user?.id;
     useEffect(() => {
-        const allUsersRef = ref(db, 'users');
-        const unsubscribeAllUsers = onValue(allUsersRef, (snapshot) => {
-            const data = (snapshot.val() || {}) as Record<string, UserProfile>;
-            const users = Object.entries(data).map(([key, value]) => ({ ...value, id: key }));
-            setAllUsers(Object.fromEntries(users.map(u => [u.id, { isOnline: u.isOnline, lastOnline: u.lastOnline }])));
-            setRecords(Object.fromEntries(users.map(u => [u.id, { wins: Number(u.wins) || 0, losses: Number(u.losses) || 0 }])));
-            setUsersLoaded(true);
-            setLeaderboard(users.filter(u => u.id !== ADMIN_ID && (u.wins + u.losses > 0)).sort((a, b) => {
-                if (b.wins !== a.wins) return b.wins - a.wins;
-                return 0; // Simplified sort
-            }).slice(0, 10));
-        }, error => {
-            console.error('讀取玩家狀態失敗', error);
-            if (initialUserId) notify('無法取得線上狀態，已暫停離線判定');
-            setUsersLoaded(false);
-        });
-        return unsubscribeAllUsers;
-    }, [initialUserId, notify]);
+        if (!active) return;
+        const listener = watchLobby(db, active, next => {
+            setLobby(next);
+            setChat(previous => previous?.room === next.current?.id ? previous : undefined);
+            setSnapshot(previous => previous?.id === next.current?.activeGameId ? previous : null);
+        }, notify, () => setReadError('無法取得大廳資料，請稍後重新載入'));
+        feed.current = listener;
+        return () => { listener.close(); feed.current = null; };
+    }, [active, notify]);
 
-    useEffect(() => {
-        if (!userId) return;
-        const myId = userId;
-        return onValue(ref(db, 'rooms'), snapshot => {
-            const data = (snapshot.val() || {}) as Record<string, Room>;
-            const roomList = Object.entries(data)
-                .filter(([, room]) => room && GAME_CONFIGS[room.gameType] && room.hostId)
-                .map(([id, room]) => normalizeRoom({ ...room, id }));
-            setRooms(roomList);
-            setRoomsLoaded(true);
-            const myRoom = findRoom(roomList, myId);
-            // 離開後即使再以觀戰者身分進入同一盤，也要等新的訂閱，不能短暫顯示舊手牌。
-            setSnapshot(previous => previous?.id === myRoom?.activeGameId ? previous : null);
-            // 自己不在原本的房間了、也不是自己按離開的：告訴玩家發生了什麼事
-            const before = lastRoomRef.current;
-            if (!myRoom && before && leavingRoomRef.current !== before) {
-                const still = roomList.find(r => r.id === before);
-                notify(!still ? '房間已經關閉' : still.kicked?.[myId] ? '你已被房主請出房間' : '你離線太久，已被移出房間');
-            }
-            lastRoomRef.current = myRoom?.id ?? null;
-            if (myRoom?.id !== leavingRoomRef.current) leavingRoomRef.current = null;
-        }, error => {
-            console.error('讀取房間失敗', error);
-            setReadError('無法讀取房間，請確認連線和資料庫權限後重試');
-        });
-    }, [userId, notify]);
+    useRoomJanitor(lobby, userId, connected === true, serverOffset);
+    const lobbyRooms = rooms.filter(r => r.players.length && (r.status === 'waiting'
+        || playersAwayFor(r, allUsers, clock + serverOffset) < LOBBY_HIDE_MS));
 
-    // 舊版帳號的 activeGameId 只作為顯示欄位，不能用來繞過房間名單重連。
-    const activeId = seated ? currentGameId : null;
-    useEffect(() => {
-        if (!connected || !roomsLoaded || !userId || (user?.activeGameId ?? null) === activeId) return;
-        void runTransaction(ref(db, `users/${userId}`), profile => {
-            if (!profile || profile.sessionId !== user?.sessionId) return;
-            return { ...profile, activeGameId: activeId };
-        }, { applyLocally: false }).catch(error => console.error('更新玩家對局失敗', error));
-    }, [connected, roomsLoaded, userId, user?.activeGameId, user?.sessionId, activeId]);
-
-    // 只讓已確認的交易改變畫面，避免衝突重試時被暫時移出房間或誤入牌桌。
-    const changeRoom = async (id: string, change: (room: Room) => Room | null | undefined) => {
-        if (!connected) { notify('連線恢復後再試'); return; }
-        try {
-            return await runTransaction(ref(db, `rooms/${id}`), (raw: Room | null) => {
-                if (!raw) return raw;
-                return change(normalizeRoom(raw));
-            }, { applyLocally: false });
-        } catch (error) {
-            console.error('更新房間失敗', error);
-            notify('更新房間失敗，請稍後再試');
-        }
-    };
-
-    // 大廳整理：房主離線換人、移出離線太久的人、刪掉沒有人的房間
-    useRoomJanitor({ rooms, users: allUsers, enabled: usersLoaded && roomsLoaded && connected === true && !!user, serverOffset });
-
-    /** 大廳顯示的房間：遊戲中、但玩家全部離線一陣子的房間不顯示（等著被整理掉） */
-    const lobbyRooms = useMemo(() => {
-        const now = clock + serverOffset;
-        return rooms.filter(r => !usersLoaded || r.status === 'waiting' || playersAwayFor(r, allUsers, now) < LOBBY_HIDE_MS);
-    }, [rooms, allUsers, clock, serverOffset, usersLoaded]);
-
-    const createRoom = async (gameType: GameType, password?: string, allowSpectators: boolean = false, fillWithBots: boolean = false, options?: Record<string, string>) => {
-        if (!connected || !user || currentRoom || entering.current) return;
+    async function submit(action: () => Promise<unknown>, problem: string, leaving?: string) {
+        if (!connected || !feed.current) { notify('連線恢復後再試'); return; }
+        if (busy.current) return;
+        busy.current = true;
         clearNotice();
-        entering.current = true;
         try {
-            const config = GAME_CONFIGS[gameType];
-            const newRoomId = push(ref(db, 'rooms')).key;
-            if (!newRoomId) return;
-            const roomOptions = hasOptions(gameType) ? resolveOptions(gameType, options, fillWithBots) : undefined;
-            // 固定人數的牌桌，房間人數上下限跟著設定走。
-            const tableSize = tableSizeOf(gameType, roomOptions);
+            const message = await feed.current.confirm(action, leaving);
+            if (typeof message === 'string') notify(message);
+        } catch {
+            notify(problem);
+        } finally { busy.current = false; }
+    }
 
-            const newRoom: Room = {
-                id: newRoomId,
-                hostId: user.id,
-                gameType,
-                ...(password ? { password } : {}),
-                allowSpectators,
-                fillWithBots,
-                players: [roomMember(user)],
-                spectators: [],
-                maxPlayers: tableSize ?? config.maxPlayers,
-                minPlayers: tableSize ?? config.minPlayers,
-                status: 'waiting',
-                createdAt: Date.now() + serverOffset,
-                name: `${user.name} 的房間`,
-                ...(roomOptions ? { options: roomOptions } : {}),
-            };
-
-            await set(ref(db, `rooms/${newRoomId}`), newRoom);
-        } catch (error) {
-            console.error(error);
-            notify('建立房間失敗，請稍後再試');
-        } finally {
-            entering.current = false;
-        }
+    const createRoom = async (game: GameType, password?: string, watch?: boolean, bots?: boolean, options?: Room['options']) => {
+        if (currentRoom) return;
+        await submit(async () => { await actions.createRoom(db, userId, game, password, watch, bots, options); },
+            '建立房間失敗，請稍後再試');
+    };
+    const joinRoom = async (id: string, password?: string, watch = false) => {
+        if (currentRoom && currentRoom.id !== id) return;
+        const room = rooms.find(r => r.id === id);
+        if (!room) return notify('房間已經關閉');
+        await submit(() => actions.joinRoom(db, room, userId, password, watch), '加入房間失敗，請稍後再試');
     };
 
-    const joinRoom = async (roomId: string, password?: string, watchOnly = false) => {
-        if (!user || entering.current || (currentRoom && currentRoom.id !== roomId)) return;
-        clearNotice();
-        entering.current = true;
-        try {
-            let refusal = '';
-            const result = await changeRoom(roomId, room => {
-                const next = enterRoom(room, user, password, watchOnly);
-                if (typeof next === 'string') { refusal = next; return; }
-                refusal = '';
-                return next;
-            });
-            if (refusal) notify(refusal);
-            else if (result && !result.snapshot.exists()) notify('房間已經關閉');
-        } finally {
-            entering.current = false;
-        }
-    };
-
+    const missedScore = () => notify('這一局沒有記到戰績');
     const leaveRoom = async () => {
-        if (!user || !currentRoom || leavingRoomRef.current === currentRoom.id) return;
-        leavingRoomRef.current = currentRoom.id;
-        const result = await changeRoom(currentRoom.id, room => leaveMember(room, currentRoom, user.id));
-        if (!result?.committed) {
-            leavingRoomRef.current = null;
-            if (result) notify('牌局已變更，請重新確認是否離開');
-        }
+        if (!currentRoom) return;
+        await submit(() => actions.leaveRoom(db, currentRoom, userId, missedScore), '牌局已變更，請重新確認是否離開', currentRoom.id);
     };
-
-    const kickPlayer = async (userIdToKick: string) => {
-        if (!user || !currentRoom || currentRoom.hostId !== user.id) return;
-        if (userIdToKick === user.id) return; // Cannot kick self
-
-        await changeRoom(currentRoom.id, r => (r.hostId !== user.id || r.status !== 'waiting' ? undefined : {
-            ...r,
-            players: r.players.filter(p => p.id !== userIdToKick),
-            spectators: r.spectators.filter(sp => sp.id !== userIdToKick),
-            kicked: { ...(r.kicked || {}), [userIdToKick]: Date.now() }, // 讓被請出的人看到原因
-        }));
+    const kickPlayer = async (id: string) => {
+        if (currentRoom && id !== userId) await submit(() => actions.kickPlayer(db, currentRoom, id), '請出失敗，請重新確認名單');
     };
-
     const toggleReady = async () => {
-        if (!user || !currentRoom) return;
-        const ready = !currentRoom.players.find(p => p.id === user.id)?.isReady;
-        const result = await changeRoom(currentRoom.id, r => {
-            if (r.status !== 'waiting' || r.hostId === user.id || !r.players.some(p => p.id === user.id)) return;
-            if (!sameSettings(r, currentRoom)) return;
-            return { ...r, players: r.players.map(p => (p.id === user.id ? { ...p, isReady: ready } : p)) };
-        });
-        if (result && !result.committed) notify('房間已變更，請重新確認設定');
+        if (currentRoom && seated) await submit(() => actions.toggleReady(db, currentRoom, userId), '房間已變更，請重新確認設定');
     };
 
-    /**
-     * 先把完整的牌局寫好，再讓房間指向它。多人同時加入、房主連按、上一盤結果
-     * 延遲送到等情況，一律用最新名單核對，不會把房間指向錯誤的對局。
-     */
     const openGame = async (create: () => object) => {
-        if (!connected || !user || !currentRoom || currentRoom.hostId !== user.id || starting.current) return;
-        const gameId = push(ref(db, 'games')).key;
-        if (!gameId) return;
-        const gameRef = ref(db, `games/${gameId}`);
-        starting.current = true;
-        try {
-            const initial = create();
-            // 狼人殺的牌局在 games/{id}/state，計時起點寫在裡面（開局時一起帶上）
-            const stamped = boardModuleFor(currentRoom.gameType) || currentRoom.gameType === 'werewolf';
-            const game = stamped ? initial : { ...initial, turnStartedAt: serverTimestamp() };
-            await set(gameRef, toFirebaseValue(game));
-            const result = await changeRoom(currentRoom.id, room => publishGame(room, currentRoom, user.id, gameId));
-            if (result && (!result.committed || !result.snapshot.exists())) {
-                notify('房間成員或設定已變更，請重新確認後開局');
-                await remove(gameRef);
-            }
-        } catch (error) {
-            console.error('開局失敗', error);
-            notify('開局失敗，請稍後再試');
-        } finally {
-            starting.current = false;
-        }
+        if (!currentRoom || currentRoom.hostId !== userId) return;
+        await submit(async () => {
+            await actions.startMatch(db, currentRoom, create(), missedScore);
+        }, '房間成員或設定已變更，請重新確認後開局');
     };
 
     const startGame = async () => {
-        if (!user || !currentRoom || currentRoom.status !== 'waiting' || currentRoom.hostId !== user.id) return;
-
-        // Check if all players (except host) are ready
-        const allReady = currentRoom.players.every(p => p.id === user.id || p.isReady);
-        if (!allReady) {
-            notify('尚有玩家未準備');
-            return;
-        }
-
-        const seats = currentRoom.players.map(({ id, name }) => ({ id, name }));
-        if (currentRoom.fillWithBots) {
-            const target = tableSizeOf(currentRoom.gameType, currentRoom.options) ?? GAME_CONFIGS[currentRoom.gameType].maxPlayers;
-            const needed = target - seats.length;
-            for (let i = 0; i < needed; i++) {
-                seats.push({ id: `bot_${Date.now()}_${i}`, name: `電腦玩家 ${i + 1}` });
-            }
-        }
-
-        if (seats.length < currentRoom.minPlayers) {
-            notify(`人數不足，至少需要 ${currentRoom.minPlayers} 人 (含電腦)`);
-            return;
-        }
-
-        if (seats.length > currentRoom.maxPlayers) { notify('玩家人數超過桌位，請確認房間設定'); return; }
-        // 雙人棋類：隨機決定誰先走
-        const boardModule = boardModuleFor(currentRoom.gameType);
-        if (boardModule) {
-            const options = resolveOptions(currentRoom.gameType, currentRoom.options, seats.some(p => p.id.startsWith('bot_')));
-            const levelName = LEVEL_OPTION.choices.find(c => c.value === options.level)?.label ?? '';
-            const players = seats.map(p => ({ id: p.id, name: p.id.startsWith('bot_') ? `電腦（${levelName}）` : p.name }));
-            // 座位 0 先走：有的遊戲依房間設定安排（圍棋由房主選執黑或執白），其他隨機決定誰先
-            const pair = boardModule.arrangeSeats
-                ? boardModule.arrangeSeats(players, options, currentRoom.hostId)
-                : Math.random() < 0.5 ? [...players].reverse() : players;
-            return openGame(() => boardModule.create(pair, options, Date.now() + serverOffset));
-        }
-        switch (currentRoom.gameType) {
-            case 'pool': return openGame(() => createPool(seats));
-            case 'sevens':
-                if (seats.length !== tableSizeOf('sevens', currentRoom.options)) {
-                    notify('牌七桌的人數與設定不符，請重新確認');
-                    return;
-                }
-                return openGame(() => createSevensGame(seats, {
-                    ...optionsFromRoom(currentRoom.options, seats.length), spectators: currentRoom.allowSpectators,
-                }));
-            case 'mahjong': return openGame(() => createMahjongGame(seats));
-            case 'big_two': return openGame(() => createBigTwoGame(seats));
-            case 'show_hand':
-                return openGame(() => createShowHandGame(seats, {
-                    ...rulesFromRoom(currentRoom.options, seats.length), spectators: currentRoom.allowSpectators,
-                }));
-            case 'werewolf': {
-                const size = tableSizeOf('werewolf', currentRoom.options);
-                if ((size !== null && seats.length !== size) || seats.length < WEREWOLF_MIN || seats.length > WEREWOLF_MAX) {
-                    notify(size ? `這一桌是 ${size} 人局，目前有 ${seats.length} 人` : `狼人殺需要 ${WEREWOLF_MIN}～${WEREWOLF_MAX} 人`);
-                    return;
-                }
-                const engine = await loadWerewolf().then(([m]) => m, () => null);
-                if (!engine) { notify('載入狼人殺失敗，請重新整理頁面後再試'); return; }
-                const rules = { ...werewolfRulesFromRoom(currentRoom.options, seats.length), spectators: currentRoom.allowSpectators };
-                return openGame(() => ({ kind: 'werewolf', state: { ...engine.createWerewolfGame(seats, rules), turnStartedAt: serverTimestamp() } }));
-            }
-            default: notify('這個遊戲尚未開放');
-        }
+        if (!currentRoom || currentRoom.status !== 'waiting' || currentRoom.hostId !== userId) return;
+        const initial = await createMatch(currentRoom, Date.now() + serverOffset);
+        if (typeof initial === 'string') return notify(initial);
+        return openGame(() => initial);
     };
 
-    // 房間監聽本身已包含聊天紀錄。交易內檢查身份，避免延遲的訊息重建已關閉的房間。
-    const messages = useMemo(() => Object.values(currentRoom?.messages ?? {}).slice(-50), [currentRoom?.messages]);
+    const roomId = currentRoom?.id;
+    useEffect(() => {
+        if (!roomId) return;
+        return watchChat(db, userId, roomId, snap => {
+            const messages: ChatMessage[] = [];
+            snap.forEach(child => {
+                const value = child.val();
+                messages.push({ ...value, id: child.key, fromName: value.from });
+            });
+            setChat({ room: roomId, messages: messages.slice(-50) });
+        }, () => notify('無法讀取房間聊天，請重新載入'));
+    }, [roomId, userId, notify]);
+    const messages = chat && chat.room === roomId ? chat.messages : [];
     const sendMessage = async (content: string) => {
-        if (!user || !currentRoom || !content.trim()) return;
-        const key = push(ref(db, `rooms/${currentRoom.id}/messages`)).key;
-        if (!key) return;
-        const message: ChatMessage = { id: key, from: user.id, fromName: user.name, content: content.trim(), timestamp: Date.now() + serverOffset };
-        await changeRoom(currentRoom.id, room => {
-            if (!room.players.some(p => p.id === user.id) && !room.spectators.some(p => p.id === user.id)) return;
-            return { ...room, messages: { ...room.messages, [key]: message } };
-        });
+        if (!currentRoom || !content.trim()) return;
+        try { await actions.sendMessage(db, currentRoom, userId, content); }
+        catch { notify('訊息未送出，請稍後再試'); }
     };
 
     // 牌局資料綁定牌局 ID，切換對局的第一幀不會拿上次的手牌或棋盤操作新對局。
@@ -387,18 +187,23 @@ export const useFirebase = (initialUserId: string | null) => {
     useEffect(() => {
         if (!currentGameId) return;
         const id = currentGameId;
-        // 狼人殺分開監聽牌局和聊天：語音連線的訊號（games/{id}/voice）寫在同一局底下，不需要因此重畫牌桌
+        const failed = () => {
+            setSnapshot(previous => previous?.id === id ? previous : { id, missing: true });
+            notify('無法讀取對局，請重新載入');
+        };
+        const listen = (suffix: '' | '/state' | '/chat', receive: (value: DataSnapshot) => void) =>
+            watchGame(db, userId, id, suffix, snapshot => {
+                // 換盤或刪房的本機刪除事件不能提前清空桌面。
+                if (!snapshot.exists() && feed.current?.isPending()) return;
+                receive(snapshot);
+            }, failed);
         if (gameType === 'werewolf') {
             let state: WwState | null | undefined;
             let chat: WwChat[] = [];
             const publish = () => {
                 if (state !== undefined) setSnapshot(state ? { id, werewolf: { state, chat } } : { id, missing: true });
             };
-            const failed = (error: Error) => {
-                console.error('讀取牌局失敗', error);
-                setReadError('無法讀取對局，請重新連線或確認資料庫權限');
-            };
-            const offState = onValue(ref(db, `games/${id}/state`), snapshot => {
+            const offState = listen('/state', snapshot => {
                 try {
                     state = snapshot.exists() ? normalizeWerewolfState(snapshot.val()) : null;
                 } catch (error) {
@@ -407,14 +212,14 @@ export const useFirebase = (initialUserId: string | null) => {
                     return;
                 }
                 publish();
-            }, failed);
-            const offChat = onValue(ref(db, `games/${id}/chat`), snapshot => {
+            });
+            const offChat = listen('/chat', snapshot => {
                 chat = normalizeWerewolfChat(snapshot.val());
                 publish();
-            }, failed);
+            });
             return () => { offState(); offChat(); };
         }
-        return onValue(ref(db, `games/${id}`), snapshot => {
+        return listen('', snapshot => {
             const data = snapshot.val();
             if (!data) { setSnapshot({ id, missing: true }); return; }
             const boardModule = gameType && boardModuleFor(gameType);
@@ -440,11 +245,18 @@ export const useFirebase = (initialUserId: string | null) => {
                 console.error('牌局資料格式錯誤', error);
                 setSnapshot({ id, legacy: true });
             }
-        }, error => {
-            console.error('讀取牌局失敗', error);
-            setReadError('無法讀取對局，請重新連線或確認資料庫權限');
         });
-    }, [currentGameId, gameType]);
+    }, [currentGameId, gameType, userId, notify]);
+
+    // 終局交易成功後，若送出者已斷線，另一名在座玩家也能補記。
+    useEffect(() => {
+        if (!connected || !seated || !currentGameId || boardState?.status !== 'ended'
+            || alreadyScored(user?.last, currentGameId)) return;
+        const retry = setTimeout(() => {
+            void recordBoardResult(db, currentGameId, userId, boardState).catch(() => notify('戰績尚未同步，請稍後再試'));
+        }, 1200);
+        return () => clearTimeout(retry);
+    }, [connected, seated, currentGameId, boardState, userId, user?.last, notify]);
 
     // 上一個寫入者可能在結算後、更新房間狀態前斷線。玩家重新連上後補登結算。
     const over = !!(game?.pool?.status === 'ended' || boardState?.status === 'ended'
@@ -457,7 +269,7 @@ export const useFirebase = (initialUserId: string | null) => {
         if (!connected || !seated || !over || !currentGameId || currentRoom?.status !== 'playing') return;
         const id = currentRoom.id;
         const timer = setTimeout(() => {
-            void setMatchStatus(id, currentGameId, 'ended').catch(error => console.error('更新結算失敗', error));
+            void setMatchStatus(db, id, currentGameId, 'ended').catch(error => console.error('更新結算失敗', error));
         }, 2000);
         return () => clearTimeout(timer);
     }, [connected, seated, over, currentGameId, currentRoom?.id, currentRoom?.status]);
@@ -465,29 +277,19 @@ export const useFirebase = (initialUserId: string | null) => {
     const exitGame = async () => {
         if (!user || !currentRoom) return;
         if (!seated) return leaveRoom();
-        await changeRoom(currentRoom.id, room => returnToWaiting(room, currentRoom, user.id));
+        await submit(() => actions.returnToWaiting(db, currentRoom, userId, missedScore), '牌局已變更，請重新確認');
     };
 
-    // Admin tools
-    const clearChat = async () => { if (isAdmin) await remove(ref(db, 'chat')); };
     const clearGames = async () => {
         if (!isAdmin || !window.confirm('確定要刪除所有房間和牌局嗎？正在玩的人會被送回大廳。')) return;
-        await remove(ref(db, 'games'));
-        await remove(ref(db, 'rooms'));
-        setRooms([]);
-    };
-    const clearUsers = async () => {
-        if (!isAdmin || !window.confirm('確定要刪除所有用戶資料（含戰績）嗎？這無法復原。')) return;
-        await remove(ref(db, 'users'));
+        await submit(() => actions.clearGames(db), '清除遊戲失敗，請稍後再試');
     };
     const clearStats = async () => {
         if (!isAdmin || !window.confirm('確定要把所有人的戰績歸零嗎？這無法復原。')) return;
-        const updates: Record<string, number> = {};
-        for (const id of Object.keys(allUsers)) {
-            for (const key of ['wins', 'losses', 'surrenders', 'runaways', 'rejections']) updates[`${id}/${key}`] = 0;
-        }
-        if (Object.keys(updates).length > 0) await update(ref(db, 'users'), updates);
-        notify('戰績已全部歸零');
+        await submit(async () => {
+            await resetStats(db, Object.keys(allUsers));
+            return '戰績已全部歸零';
+        }, '重置戰績失敗，請稍後再試');
     };
 
     /** 觀戰者不論按離開、回房或退出結算畫面，都只能移除自己的觀戰資格。 */
@@ -534,7 +336,7 @@ export const useFirebase = (initialUserId: string | null) => {
         const engine = await loadWerewolf().then(([m]) => m, () => null);
         if (!engine) { notify('載入狼人殺失敗，請重新整理頁面後再試'); return; }
         const seats = rematchSeats(currentRoom, werewolfState.players);
-        return openGame(() => ({ kind: 'werewolf', state: { ...engine.createWerewolfGame(seats, werewolfState.rules), turnStartedAt: serverTimestamp() } }));
+        return openGame(() => ({ kind: 'werewolf', state: engine.createWerewolfGame(seats, werewolfState.rules) }));
     };
 
     const leaveBigTwoMatch = async () => {
@@ -583,7 +385,7 @@ export const useFirebase = (initialUserId: string | null) => {
         if (!seated) return leaveSpectating();
         if (module && currentGameId && boardState?.status === 'playing' && sideOf(boardState, user.id) >= 0) {
             const winCheck = module.lossNeedsWinner ? module.canStillWin : undefined;
-            const next = await commitBoardAction(currentGameId, currentRoom.id, module.normalize, s => {
+            const next = await commitBoardAction(db, userId, currentGameId, currentRoom.id, module.normalize, s => {
                 if (s.status === 'ended') return s;
                 return resignBoard(s, sideOf(s, user.id), Date.now() + serverOffset, winCheck);
             });
@@ -608,22 +410,14 @@ export const useFirebase = (initialUserId: string | null) => {
     /** 房主在等待畫面改遊戲設定（時間、電腦棋力）或要不要由電腦補位 */
     const updateRoomSettings = async (change: { options?: Record<string, string>; fillWithBots?: boolean }) => {
         if (!user || !currentRoom || currentRoom.hostId !== user.id) return;
+        if (busy.current) return notify('上一項設定還在儲存，請稍後再改');
         // 房間裡的人已經比新的桌子多，就不能改
         const wanted = change.options ? tableSizeOf(currentRoom.gameType, { ...(currentRoom.options || {}), ...change.options }) : null;
         if (wanted !== null && currentRoom.players.length > wanted) {
             notify(`房間裡已經有 ${currentRoom.players.length} 人，不能改成 ${wanted} 人一桌`);
             return;
         }
-        let refused = false;
-        await changeRoom(currentRoom.id, r => {
-            if (r.hostId !== user.id || r.status !== 'waiting') return undefined;
-            const fill = change.fillWithBots ?? r.fillWithBots;
-            const options = hasOptions(r.gameType) ? resolveOptions(r.gameType, { ...r.options, ...change.options }, fill) : undefined;
-            const next = changeSettings(r, options, fill, tableSizeOf(r.gameType, options), GAME_CONFIGS[r.gameType]);
-            refused = !next;
-            return next;
-        });
-        if (refused) notify('房間裡的人比新的桌子多，不能改人數');
+        await submit(() => actions.changeSettings(db, currentRoom, change), '房間已變更，請重新確認設定');
     };
 
     const restartMahjongMatch = async () => {
@@ -646,9 +440,13 @@ export const useFirebase = (initialUserId: string | null) => {
         // 帳號資料還沒載入時，每個人都當成在線（不然一進棋局就會看到對手「離線很久」）
         if (!boardState || !usersLoaded) return out;
         const now = clock + serverOffset;
-        for (const seat of boardState.seats) if (!seat.id.startsWith('bot_')) out[seat.id] = awayFor(allUsers, seat.id, now);
+        for (const seat of boardState.seats) {
+            if (seat.id.startsWith('bot_')) continue;
+            out[seat.id] = currentRoom?.members[seat.id]?.role === 'player'
+                ? awayFor(allUsers, seat.id, now) : Infinity;
+        }
         return out;
-    }, [boardState, allUsers, usersLoaded, clock, serverOffset]);
+    }, [boardState, currentRoom, allUsers, usersLoaded, clock, serverOffset]);
 
     const tablePlayers = bigTwoState?.players ?? sevensState?.players ?? showHandState?.players ?? werewolfState?.players ?? mahjongState?.players;
     const awayIds = useMemo(() => {
@@ -672,7 +470,7 @@ export const useFirebase = (initialUserId: string | null) => {
         leaveWerewolfMatch,
         restartWerewolfMatch,
         leaderboard,
-        records,
+        records: allUsers,
         presence: usersLoaded ? allUsers : undefined,
         messages,
         mahjongState,
@@ -692,7 +490,12 @@ export const useFirebase = (initialUserId: string | null) => {
         lobbyRooms,
         notice,
         clearNotice,
-        logout,
+        logout: async () => {
+            if (currentRoom && feed.current) {
+                await settle(feed.current.confirm(() => actions.leaveRoom(db, currentRoom, userId, missedScore), currentRoom.id));
+            }
+            await signOut();
+        },
         leaveSpectating,
         leaveBigTwoMatch,
         restartBigTwoMatch,
@@ -702,9 +505,7 @@ export const useFirebase = (initialUserId: string | null) => {
         sevensAwayIds: awayIds,
         leaveSevensMatch,
         restartSevensMatch,
-        clearChat,
         clearGames,
-        clearUsers,
         clearStats,
         currentGameId,
         restartMahjongMatch,

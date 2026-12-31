@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test": "esbuild tests/*.test.ts --bundle --platform=node --format=esm --packages=external --outdir=tests/.build --out-extension:.js=.mjs && node --test tests/.build/*.test.mjs",
     "test:presence": "node --test tests/presence.emulator.ts",
+    "test:rooms": "esbuild tests/rooms.emulator.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/.build/rooms.emulator.mjs && node --test tests/.build/rooms.emulator.mjs",
     "test:rules": "esbuild tests/rules.emulator.ts --bundle --platform=node --format=esm --packages=external --outfile=tests/.build/rules.emulator.mjs && node --test tests/.build/rules.emulator.mjs",
     "test:ui": "node tests/club.e2e.mjs",
     "test:pool": "node tests/pool.e2e.mjs",

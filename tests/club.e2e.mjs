@@ -1,17 +1,89 @@
+import { playStep } from './playStep.mjs';
 // Run against Vite with VITE_DB_EMULATOR_PORT set. Never enter an ID on a live site.
+import { ui, url, signIn, landing, loginButton, startLogin } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 const output = 'tests/.build/screens';
 await mkdir(output,{recursive:true});
+await ui.reset();
 const browser = await chromium.launch({channel:'chrome',headless:true});
-const url = 'http://127.0.0.1:5390/chess/';
 const stamp = Date.now().toString(36);
 const desktop = {width:1280,height:800};
 const phone = {width:390,height:844};
 const errors = [];
 const btn = (p,name) => p.getByRole('button',{name,exact:true});
 const shot = (page,name) => page.screenshot({path:output+'/'+name+'.jpg', quality:86, animations:'disabled'});
+async function loginFlow() {
+    for (const viewport of [desktop, phone]) {
+        const p = await browser.newPage({ viewport });
+        try {
+            await landing(p);
+            await shot(p, 'login-' + viewport.width);
+            await btn(p, '玩法說明').click();
+            await btn(p.getByRole('dialog'), '知道了').click();
+            await btn(p, '五子棋').click();
+            await p.keyboard.press('Escape');
+            await startLogin(p);
+            await shot(p, 'id-' + viewport.width);
+            assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            await p.getByLabel('玩家 ID').fill('bot_invalid');
+            await btn(p, '進入大廳').click();
+            await p.getByRole('alert').waitFor();
+            await p.getByLabel('玩家 ID').fill('人馬王');
+            await btn(p, '進入大廳').click();
+            await p.getByText('這個 ID 已經有人使用，或是保留給別人，請換一個').waitFor();
+            await btn(p, '登出並切換 Google 帳號').click();
+            await btn(p, loginButton).waitFor();
+        } finally { await p.close(); }
+    }
+    for (const ua of ['Line/14.0', 'FBAN/FBIOS', 'Messenger', 'Instagram', 'MicroMessenger', 'Android 13; wv)']) {
+        const p = await browser.newPage({ viewport: phone, userAgent: 'Mobile ' + ua });
+        try {
+            await landing(p);
+            await p.getByText(/內建瀏覽器無法使用/).waitFor();
+            assert.equal(await btn(p, loginButton).count(), 0);
+            assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            if (ua.startsWith('Line')) {
+                const href = await p.getByRole('link').getAttribute('href');
+                assert.equal(href, url + '?openExternalBrowser=1');
+                await shot(p, 'line');
+            } else {
+                await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+                await btn(p, '複製網址').click();
+                await btn(p, '已複製網址').waitFor();
+                assert.equal(await p.evaluate(() => navigator.clipboard.readText()), url);
+            }
+        } finally { await p.close(); }
+    }
+    for (const interrupted of [false, true]) {
+        const context = await browser.newContext({ viewport: phone });
+        const id = (interrupted ? 'tab' : 'live') + stamp;
+        try {
+            const first = await context.newPage();
+            await signIn(first, id);
+            const second = await context.newPage();
+            await second.goto(url);
+            await btn(second, '登出').waitFor();
+            await btn(first, '在這裡繼續').waitFor();
+            if (interrupted) {
+                await btn(second, '五子棋').click();
+                await btn(second.getByRole('dialog'), '建立房間').click();
+                await btn(second, '離開房間').waitFor();
+                assert.ok(Object.values(await ui.admin('v2/members')).some(list => list[id]));
+                assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), true);
+                await btn(first, '登出並切換 Google 帳號').click();
+            } else {
+                await btn(second, '登出').click();
+            }
+            for (const p of [first, second]) await btn(p, loginButton).waitFor();
+            assert.ok(Object.values(await ui.admin('v2/members') ?? {}).every(list => !list[id]));
+            assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), false);
+        } finally { await context.close(); }
+    }
+    console.log('登入、取名、保留名稱、跨分頁登出、內建瀏覽器和 390px 手機檢查通過');
+}
+
 async function player(id, viewport=desktop) {
     const page = await browser.newPage({viewport});
     page.setDefaultTimeout(8500);
@@ -37,21 +109,7 @@ async function player(id, viewport=desktop) {
             await page.context().setOffline(false);
         };
     }
-    await page.goto(url);
-    await page.locator('[data-emulator]').waitFor();
-    if (id==='solo0' || id==='solo1') {
-        await shot(page,'home-'+id);
-        await btn(page,'玩法說明').click();
-        await btn(page.getByRole('dialog'),'知道了').click();
-        await btn(page,'五子棋').click();
-        await page.keyboard.press('Escape');
-        await page.getByLabel('玩家 ID').fill('bot_invalid');
-        await btn(page,'進入大廳').click();
-        await page.getByRole('alert').waitFor();
-    }
-    await page.getByLabel('玩家 ID').fill(id+stamp);
-    await btn(page,'進入大廳').click();
-    await page.getByRole('heading',{name:'遊戲大廳'}).waitFor();
+    await signIn(page, id + stamp);
     return page;
 }
 const games=['中國暗棋','象棋','五子棋','圍棋','陸軍棋','西洋棋','大老二','牌七','梭哈','台灣麻將'];
@@ -109,6 +167,7 @@ async function solo(i) {
         }
         await row.waitFor();
         await stage.waitFor();
+        await playStep(p, 'solo' + i + stamp);
         console.log(games[i], '開局、恢復、規則、觀戰重連與退出成功');
     } catch(e) {
         await shot(p,'err'+i);
@@ -140,6 +199,9 @@ async function multiplayer() {
         await password(b,false,'1234');
         await b.getByText('密碼錯誤').waitFor();
         await password(b,false);
+        await b.getByText(/兩次輸入密碼/).waitFor();
+        await b.waitForTimeout(2100);
+        await password(b,false);
         await password(c,true);
         await c.getByText('你正在觀戰').waitFor();
         await c.getByLabel('聊天訊息').fill('一起玩');
@@ -169,6 +231,7 @@ async function multiplayer() {
         await btn(first,'悔棋').click();
         await btn(second,'同意').click();
         await first.locator('.gm-stone').waitFor({state:'detached'});
+        await c.waitForTimeout(2100);
         await password(c,true);
         await c.locator('.gm-board').waitFor();
         await btn(a,'認輸').click();
@@ -185,7 +248,7 @@ async function multiplayer() {
         await btn(a,'回到房間').click();
         await btn(a,'離開房間').click();
         await btn(a,'登出').click();
-        await btn(a,'進入大廳').waitFor();
+        await btn(a,loginButton).waitFor();
         console.log('密碼、入座、聊天、觀戰、落子、斷線後自動重連、悔棋、離開、再戰與登出成功');
     } catch(e) {
         for(const [i,p] of [a,b,c].entries()) {
@@ -236,9 +299,9 @@ async function waitingRoom() {
         await btn(a,'在這裡繼續').waitFor();
         await shot(a,'session');
         await btn(a,'在這裡繼續').click();
-        await btn(takeover,'換個 ID 登入').click();
+        await btn(takeover,'登出並切換 Google 帳號').click();
         await btn(a,'建立房間').waitFor();
-        await btn(takeover,'進入大廳').waitFor();
+        await btn(takeover,loginButton).waitFor();
         console.log('設定後重置準備、請出玩家、禁止觀戰、房主移交、排行榜和換裝置通過');
     } catch(e) {
         for(const [i,p] of [a,b,c].entries()) {
@@ -253,7 +316,8 @@ async function waitingRoom() {
 }
 
 try {
+    if (!process.env.MULTI_ONLY) await loginFlow();
     if (!process.env.SOLO_ONLY) { await multiplayer(); await waitingRoom(); }
-    if (!process.env.MULTI_ONLY) for (let i=Number(process.env.SOLO_START || 0);i<games.length;i+=2) await Promise.all([solo(i),solo(i+1)]);
+    if (!process.env.MULTI_ONLY) for (let i=Number(process.env.SOLO_START || 0);i<games.length;i++) await solo(i);
     assert.deepEqual(errors,[]);
 } finally { await browser.close(); }

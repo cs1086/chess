@@ -27,7 +27,7 @@ npm run build
 
 ```sh
 curl --fail --location https://storage.googleapis.com/firebase-preview-drop/emulator/firebase-database-emulator-v4.11.2.jar -o /tmp/chess-db-emulator-4.11.2.jar
-java -jar /tmp/chess-db-emulator-4.11.2.jar --host 127.0.0.1 --port 19037
+java -Xmx512m -jar /tmp/chess-db-emulator-4.11.2.jar --host 127.0.0.1 --port 19037
 ```
 
 ### 資料庫權限規則
@@ -45,6 +45,18 @@ npm run test:rules
 
 修改 `scripts/database-rules.ts` 後，先執行 `npm run rules` 產生規則檔並記下版本。`npm test` 不需模擬器，會檢查規則結構、檔案是否與腳本輸出一致，以及計分棋種是否與網站相符。維護與發布步驟見[資料庫權限](../docs/database.md)。若只測規則，完成後可在模擬器終端機按 Ctrl+C。
 
+### 帳號與房間流程
+
+在模擬器啟動後執行下列指令。兩支測試分別使用 `demo-chess-presence` 和 `demo-chess-rooms`，埠設定與規則測試相同。每支都會用模擬器管理權限載入 `database.rules.json`、重建自己的測試資料，透過 Firebase SDK 的 `mockUserToken` 建立獨立的 Google 測試身分。不需要 Authentication 模擬器。
+
+```sh
+npm run test:presence
+npm run test:rooms
+```
+
+- `test:presence` 測取名、重名、換裝置接手、斷線重連和登出。
+- `test:rooms` 測密碼、搶位、準備、設定、請出、交棒、逾時整理、監聽取消、開局衝突、換局、六種棋的計分與補記、管理員操作。
+
 ### 多人流程與畫面
 
 在另一個終端機啟動指向模擬器的開發站。
@@ -53,26 +65,27 @@ npm run test:rules
 VITE_DB_EMULATOR_PORT=19037 npm run dev -- --host 127.0.0.1 --port 5390 --strictPort
 ```
 
-第三個終端機執行以下測試。
+第三個終端機依序執行以下測試。五支都會載入 `database.rules.json` 並重建本機 `demo-chess-ui`，請勿同時執行。開發站和測試的模擬器埠必須一致。
+
+開發模式設定 `VITE_DB_EMULATOR_PORT` 後，按「使用 Google 登入」會建立一個只供模擬器使用的 uid，第一次登入要取玩家 ID。重新整理沿用同一個 uid，登出後再登入會產生另一個 uid。測試第二台裝置時只複製該 uid 到隔離的瀏覽器環境。測試保留名稱時會在模擬器設定對應的測試 uid。
 
 ```sh
-npm run test:presence
 npm run test:ui
 npm run test:pool
 npm run test:werewolf
 npm run test:cheat
+npm run test:connection
 ```
 
-- `test:presence` 用獨立 Firebase 用戶端測試同一 ID 換裝置、主動斷線、重連、多人同時入座和觀戰退出，使用 `demo-chess-presence`。
-- `test:ui` 用已安裝的 Chrome 開啟多個獨立瀏覽環境，測試十款遊戲和多人流程。登入前會檢查開發站是否啟用模擬器。使用 `demo-chess-ui`，桌機與手機截圖保存在 `tests/.build/screens/`。
+- `test:ui` 用已安裝的 Chrome 開啟多個獨立瀏覽環境，測試登入、取名、內建瀏覽器提示、跨分頁登出、十款遊戲和多人流程。每款在開局後由瀏覽器呼叫遊戲控制器走一步，核對模擬器中的牌局變化。登入前會檢查開發站是否啟用模擬器。使用 `demo-chess-ui`，桌機與手機截圖保存在 `tests/.build/screens/`。
 - `test:pool` 使用同一個模擬器，測試雙人對戰、觀戰權限、自由球、重新載入、斷線續局、三方球位同步、再戰、單機電腦與同機雙人。直接開啟 [單機球桌](http://127.0.0.1:5390/chess/?practice=pool) 也可以免登入試打。
 - `test:werewolf` 測狼人殺：電腦補到 12 人開局、預設不計時和不開放觀戰、規則、手機重新載入、觀戰的上帝視角；角色圖只在知道身分時翻開（自己、狼隊友，觀戰者和結果畫面看得到全部，按「隱藏身分」連自己的座位也蓋牌）；再由兩位真人和電腦在 6 人局打完整局（夜晚行動、上警、發言、投票、遺言），檢查發言互相看得到、結果畫面、再來一局和中途離開由電腦接手。最後測語音：Chrome 使用假的麥克風，兩位玩家和一位觀戰者互相連線，關掉再開、重新載入都會重新連上；輪到發言的人按住說話時，另外兩人確實收到聲音並看到「說話中」，沒輪到的人沒有按鈕、聲音也不會播放。全部約 4～7 分鐘，截圖以 `ww-` 開頭；`VOICE_ONLY=1 npm run test:werewolf` 只跑語音。
 - `test:cheat` 測貓哥：用 `人馬王` 登入十二款遊戲，確認作弊預設關閉。點貓哥後，暗棋、陸軍棋（佈陣草稿）、大老二、牌七、梭哈（底牌與下一張）、台灣麻將（手牌與牌牆）、狼人殺（上帝視角，重新整理後仍開著）會出現透視；象棋、西洋棋、五子棋、圍棋會出現電腦建議的一步，撞球會出現建議出桿和「貓哥瞄準」。再點一次全部消失。也確認一般玩家點貓哥只會喵一聲，並在 360px 手機寬度檢查標題列。約 3 分鐘，截圖以 `cat-` 開頭；可以用 `CAT_ONLY=梭哈,圍棋 npm run test:cheat` 只跑指定遊戲。這個測試固定使用 `人馬王` 這個 ID，所以只能對本機模擬器執行。
 - 可以用 `MULTI_ONLY=1 npm run test:ui` 單跑多人流程，或用 `SOLO_ONLY=1 npm run test:ui` 測十款遊戲的電腦補位、規則畫面及觀戰重連。
 
-測試完畢後，在啟動服務的終端機按 Ctrl+C 結束。正式建置不會啟用模擬器。這些測試不涵蓋正式 Firebase 規則、實機網路品質和所有遊戲變體。
+測試完畢後，在啟動服務的終端機按 Ctrl+C 結束。正式建置不會啟用模擬器。這些測試不涵蓋真正的 Google 彈窗、實機網路品質和所有遊戲變體。
 
 
 ## 連線錯誤畫面
 
-確認本機已有 Firebase 環境設定，執行 `npm run build` 後用 `npm run preview -- --host 127.0.0.1 --port 5391 --strictPort` 啟動預覽，另開終端機執行 `npm run test:connection`。測試會先攔截所有對外連線，模擬資料庫停用、其他 423 回應與資料庫恢復，並確認能從暫停頁進入同機雙人。
+`npm run test:connection` 使用相同的本機開發站。先在測試專案暫停讀寫，確認帳號頁會自動重試並恢復，再攔截資料庫連線和 `v2/version/probe` 探測，模擬資料庫停用、一般 423 回應和恢復時的 401 `Permission denied`，並確認能從暫停頁進入同機雙人。結束時恢復測試規則。

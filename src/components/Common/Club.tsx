@@ -79,7 +79,7 @@ export function ClubHeader({user, leaderboard, logout}: {
             </div>
             <nav className="row">
                 {!user && <button onClick={() => setOpen('help')}><BookOpen/>玩法說明</button>}
-                <button onClick={() => setOpen('ranking')}><Trophy/>排行榜</button>
+                {user && <button onClick={() => setOpen('ranking')}><Trophy/>排行榜</button>}
                 {user && <><span className="account"><i/>{user.name}</span>
                     <button onClick={logout} aria-label="登出" title="登出"><LogOut/></button></>}
             </nav>
@@ -96,7 +96,7 @@ export function ClubHeader({user, leaderboard, logout}: {
                     </tr>)}</tbody>
                 </table></div> : <div className="guide"><Trophy/><p>還沒有勝場紀錄</p></div>}
             </> : <ol className="steps">
-                <li><b>選個玩家 ID</b><p>輸入 ID 進入大廳。同一個 ID 在其他裝置登入時，原本的連線會暫停。</p></li>
+                <li><b>使用 Google 登入</b><p>第一次登入時取一個固定的玩家 ID。換裝置登入同一帳號，原本的連線會暫停。</p></li>
                 <li><b>選擇遊戲</b><p>加入朋友的房間，或點選遊戲建立新房間。一個人玩時，開啟「電腦補位」即可開局。</p></li>
                 <li><b>準備對局</b><p>所有玩家準備好後，由房主開始遊戲。開放觀戰的房間也可以直接旁觀。</p></li>
             </ol>}

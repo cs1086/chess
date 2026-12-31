@@ -9,8 +9,13 @@ interface PresenceCallbacks {
     onKicked: () => void;
 }
 
-const settle = (work: Promise<unknown>) =>
-    Promise.race([work.catch(() => {}), new Promise(resolve => setTimeout(resolve, 1500))]);
+export async function settle(work: Promise<unknown>) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, 1500); });
+    try { await Promise.race([work, timeout]); }
+    catch { await timeout; }
+    finally { clearTimeout(timer); }
+}
 
 /**
  * 登入可以接手 ID，網路恢復時則只能續用自己的工作階段。
@@ -19,10 +24,11 @@ const settle = (work: Promise<unknown>) =>
 export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin: boolean, callbacks: PresenceCallbacks) {
     const { setConnected, setLoginError, setServerOffset, setUser, onKicked } = callbacks;
     let signingOut = false;
-    const userRef = ref(db, `users/${id}`);
+    const userRef = ref(db, `v2/users/${id}`);
     let disposed = false;
     let generation = 0;
     let claimed = false;
+    let connected = false;
     let online = false;
     let stopProfile: (() => void) | undefined;
     const active = () => !disposed && !signingOut;
@@ -39,7 +45,7 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         if (!active()) return;
         signingOut = true;
         setConnected(false);
-        void settle(onDisconnect(userRef).cancel()).then(onKicked);
+        void settle(onDisconnect(userRef).cancel()).then(() => { if (!disposed) onKicked(); });
     };
 
     const claim = async (version: number) => {
@@ -47,12 +53,10 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         const valid = () => active() && generation === version;
         const result = await runTransaction(userRef, (profile: UserProfile | null) => {
             if (!valid()) return;
-            if (claimed && !isAdmin && profile?.sessionId && profile.sessionId !== sessionId) return;
-            return {
-                wins: 0, losses: 0, surrenders: 0, runaways: 0, rejections: 0,
-                inChatRoom: false, lastOnline: serverTimestamp(), ...profile,
-                id, name: profile?.name || id, isOnline: true, sessionId,
-            };
+            // 本機快取可能尚未載入。用空值讓交易重新核對，絕不建立玩家。
+            if (!profile) return null;
+            if (claimed && !isAdmin && profile.sessionId && profile.sessionId !== sessionId) return;
+            return { ...profile, lastOnline: serverTimestamp(), isOnline: true, sessionId };
         }, { applyLocally: false });
         if (!valid()) return;
         if (!result.committed) { kick(); return; }
@@ -73,18 +77,19 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
                 }
                 return;
             }
-            setUser({ ...profile, id, name: profile.name || id });
+            setUser({ ...profile, id, name: id });
         }, fail);
         // 重連時伺服器已送出最新資料，原訂閱不一定會再觸發一次。
         const latest = result.snapshot.val() as UserProfile;
-        if (active()) setUser({ ...latest, id, name: latest.name || id });
+        if (active()) setUser({ ...latest, id, name: id });
     };
 
     const stopConnection = onValue(ref(db, '.info/connected'), snapshot => {
         if (!active()) return;
         const version = ++generation;
+        connected = snapshot.val() === true;
         online = false;
-        if (snapshot.val() !== true) {
+        if (!connected) {
             if (claimed) setConnected(false);
             return;
         }
@@ -107,12 +112,13 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         },
         async logout() {
             signingOut = true;
-            if (!online) return;
-            // 不能將已接手帳號的新分頁標為離線。先寫入再取消自動離線保險。
+            if (!connected) return settle(onDisconnect(userRef).cancel());
+            // 上線交易可能還在等確認。同一路徑的離線交易會排在它之後，只更新自己的工作階段。
             await settle(runTransaction(userRef, profile => {
                 if (profile?.sessionId !== sessionId) return;
                 return { ...profile, isOnline: false, lastOnline: serverTimestamp() };
-            }).then(() => onDisconnect(userRef).cancel()));
+            }, { applyLocally: false }));
+            await settle(onDisconnect(userRef).cancel());
         },
     };
 }

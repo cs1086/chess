@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { get, ref, runTransaction, serverTimestamp } from 'firebase/database';
+import { serverTimestamp } from 'firebase/database';
+import { transactGame, readPresence } from '../../firebase/gameSync';
 import { db } from '../../firebase/config';
 import type { UserMap } from '../../firebase/roomPresence';
 import { setMatchStatus } from '../../firebase/setMatchStatus';
@@ -41,7 +42,7 @@ export function PoolGame({state, gameId, roomId, userId, hostId, spectating, spe
 
     const preview = useCallback((aim: Aim) => {
         if (!connected || seat !== state.turn) return;
-        void runTransaction(ref(db, 'games/' + gameId), raw => {
+        void transactGame(db, gameId, raw => {
             if (raw?.kind !== 'pool' || raw.status !== 'playing' || raw.shot !== state.shot
                 || raw.players[raw.turn].id !== userId) return;
             return { ...raw, aim: { ...aim, actor: userId, shot: state.shot } };
@@ -52,11 +53,11 @@ export function PoolGame({state, gameId, roomId, userId, hostId, spectating, spe
         if (!connected || seat < 0) return false;
         if (action.type === 'claim') {
             if (!opponent || !since || away < disconnectGrace) return false;
-            const latest = (await get(ref(db, 'users/' + opponent.id))).val();
+            const latest = await readPresence(db, opponent.id);
             if (latest?.isOnline !== false || latest.lastOnline !== since || offlineSince.current !== since) return false;
         }
         const actor = bot && action.type === 'shoot' ? state.players[state.turn].id : userId;
-        const result = await runTransaction(ref(db, 'games/' + gameId), raw => {
+        const result = await transactGame(db, gameId, raw => {
             if (!raw) return raw;
             if (raw.kind !== 'pool') return;
             // 逾時判勝只適用於同一次離線，交易重試時不得套用過期的申請。
@@ -72,7 +73,7 @@ export function PoolGame({state, gameId, roomId, userId, hostId, spectating, spe
         }, {applyLocally:false});
         if (!result.committed || !result.snapshot.exists()) return false;
         if (result.snapshot.val().status === 'ended') {
-            await setMatchStatus(roomId, gameId, 'ended').catch(err => console.error('更新房間失敗',err));
+            await setMatchStatus(db, roomId, gameId, 'ended').catch(err => console.error('更新房間失敗',err));
         }
         return true;
     }, [connected, gameId, roomId, serverOffset, state, userId, seat, away, bot, opponent, since]);

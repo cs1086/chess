@@ -2,6 +2,7 @@
 // 狼人殺：電腦補位開局、預設不計時與不開放觀戰、手機版面、觀戰的上帝視角、
 // 兩位真人和電腦打完整局（夜晚行動、上警、發言、投票、遺言）、再來一局、中途離開由電腦接手、
 // 語音（按住說話：只有輪到發言的人送得出聲音、其他人收得到；關掉再開、重新載入後重新連線）。
+import { ui, signIn } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -9,11 +10,11 @@ import { mkdir } from 'node:fs/promises';
 const output = 'tests/.build/screens';
 await mkdir(output, { recursive: true });
 // 假的麥克風和自動允許權限；本機測試用真實的區域網路位址連線（不用 mDNS）
+await ui.reset();
 const browser = await chromium.launch({
     channel: 'chrome', headless: true,
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
 });
-const url = 'http://127.0.0.1:5390/chess/';
 const stamp = Date.now().toString(36);
 const desktop = { width: 1280, height: 800 };
 const phone = { width: 390, height: 844 };
@@ -27,11 +28,7 @@ async function player(id, viewport = desktop) {
     page.setDefaultTimeout(8500);
     page.on('pageerror', e => { errors.push(e); console.error(id, e.message); });
     page.on('console', m => { if (m.type() === 'error') console.error(id, m.text().slice(0, 300)); });
-    await page.goto(url);
-    await page.locator('[data-emulator]').waitFor();
-    await page.getByLabel('玩家 ID').fill(id + stamp);
-    await btn(page, '進入大廳').click();
-    await page.getByRole('heading', { name: '遊戲大廳' }).waitFor();
+    await signIn(page, id + stamp);
     return page;
 }
 

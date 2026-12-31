@@ -1,10 +1,10 @@
-import { onChildAdded, onDisconnect, onValue, push, ref, remove, serverTimestamp, set, type Unsubscribe } from 'firebase/database';
+import { connectVoice, type Signal } from '../../../firebase/voice';
 import { db } from '../../../firebase/config';
 
 /*
  * 狼人殺語音：按住說話。只有輪到發言（或發表遺言）的人說話，其他人才聽得到。
  * - 點對點（WebRTC）：聲音直接在玩家之間傳送，不經過伺服器，也不錄音。
- *   Firebase 只用來交換連線資訊（games/{id}/voice），對方收到就刪掉。
+ *   Firebase 只用來交換連線資訊（v2/voice/{id}），對方收到就刪掉。
  * - 每位真人玩家都和其他人連線（觀戰者彼此不用連）。平常不送聲音，按住按鈕時才接上麥克風。
  * - 收聽端只播放「現在可以發言的人」的聲音，就算有人在別的時候送出聲音也聽不到。
  * - 預設只用公開的 STUN 伺服器。部分網路（例如某些行動網路、公司網路）要經過 TURN 中繼才連得上，
@@ -16,6 +16,7 @@ const STUN: RTCIceServer = { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.
 const MAX_RETRIES = 2;
 
 function iceServers(): RTCIceServer[] {
+    if (import.meta.env.DEV && import.meta.env.VITE_DB_EMULATOR_PORT) return [];
     const env = import.meta.env;
     const urls = String(env.VITE_TURN_URLS ?? '').split(',').map(u => u.trim()).filter(Boolean);
     if (!urls.length) return [STUN];
@@ -43,9 +44,6 @@ export interface VoiceStatus {
 export const VOICE_IDLE: VoiceStatus = { joined: false, expected: 0, connected: 0, failed: 0, talking: [], blocked: false, mic: 'off' };
 
 interface Presence { session: string; speaker: boolean }
-
-/** 連線訊號：fs 是送出者這次加入的代號，ts 是收件者的代號（對不上就是舊的訊號） */
-interface Signal { from: string; fs: string; ts: string; kind: 'offer' | 'answer' | 'ice'; sdp?: string; cand?: string }
 
 interface Peer {
     id: string;
@@ -89,9 +87,9 @@ export class VoiceMesh {
     private session = '';
     private peers = new Map<string, Peer>();
     private roster: Record<string, Presence> = {};
-    /** games/{id}/voice/talk：誰按住說話（值是那次加入的代號） */
+    /** v2/voice/{id}/talk：誰按住說話（值是那次加入的代號） */
     private talkRaw: Record<string, unknown> = {};
-    private offs: Unsubscribe[] = [];
+    private connection?: ReturnType<typeof connectVoice>;
     private box: HTMLDivElement | null = null;
     private stream: MediaStream | null = null;
     private track: MediaStreamTrack | null = null;
@@ -119,10 +117,6 @@ export class VoiceMesh {
 
     getStatus = () => this.status;
 
-    private path(...parts: string[]) {
-        return ref(db, ['games', this.gameId, 'voice', ...parts].join('/'));
-    }
-
     join() {
         if (this.session) return;
         const session = randomId();
@@ -131,39 +125,24 @@ export class VoiceMesh {
         this.box.hidden = true;
         this.box.dataset.wwVoice = this.me;
         document.body.appendChild(this.box);
-        const me = this.path('peers', this.me);
-        const inbox = this.path('inbox', this.me);
-        void onDisconnect(me).remove();
-        void onDisconnect(inbox).remove();
-        void onDisconnect(this.path('talk', this.me)).remove();
-        void set(me, { session, speaker: this.speaker, at: serverTimestamp() }).catch(err => console.warn('加入語音失敗', err));
-        this.offs.push(onChildAdded(inbox, snap => {
-            void remove(snap.ref);
-            void this.receive(snap.val() as Signal | null);
-        }));
-        this.offs.push(onValue(this.path('peers'), snap => {
-            this.roster = readRoster(snap.val());
-            this.reconcile();
-        }));
-        this.offs.push(onValue(this.path('talk'), snap => {
-            this.talkRaw = (snap.val() as Record<string, unknown> | null) ?? {};
-            this.emit();
-        }));
+        this.connection = connectVoice(db, this.gameId, this.me, session, this.speaker, {
+            receive: signal => { void this.receive(signal); },
+            peers: raw => { this.roster = readRoster(raw); this.reconcile(); },
+            talk: raw => { this.talkRaw = raw; this.emit(); },
+            failed: () => {
+                if (this.session === session) console.warn('無法取得語音連線，請重新加入語音');
+            },
+        });
         this.emit();
     }
 
     leave() {
         if (!this.session) return;
-        const refs = [this.path('peers', this.me), this.path('inbox', this.me), this.path('talk', this.me)];
         this.releaseMic();
-        for (const off of this.offs) off();
-        this.offs = [];
+        this.connection?.close();
+        this.connection = undefined;
         for (const peer of [...this.peers.values()]) this.closePeer(peer);
         this.peers.clear();
-        for (const r of refs) {
-            void onDisconnect(r).cancel();
-            void remove(r);
-        }
         this.box?.remove();
         this.box = null;
         this.roster = {};
@@ -193,7 +172,7 @@ export class VoiceMesh {
         if (!track) return;
         this.track = track;
         for (const p of this.peers.values()) void p.sender?.replaceTrack(track).catch(() => undefined);
-        void set(this.path('talk', this.me), this.session);
+        this.connection?.talk(true);
         this.setMic('on');
     }
 
@@ -203,7 +182,7 @@ export class VoiceMesh {
         if (this.track) {
             this.track = null;
             for (const p of this.peers.values()) void p.sender?.replaceTrack(null).catch(() => undefined);
-            if (this.session) void remove(this.path('talk', this.me));
+            this.connection?.talk(false);
         }
         if (this.mic === 'on') this.setMic('off');
     }
@@ -366,7 +345,7 @@ export class VoiceMesh {
         const message: Signal = { from: this.me, fs: this.session, ts: peer.session, kind: body.kind };
         if (body.sdp) message.sdp = body.sdp;
         if (body.cand) message.cand = body.cand;
-        void push(this.path('inbox', peer.id), message).catch(err => console.warn('語音連線訊號送出失敗', err));
+        this.connection?.send(peer.id, message);
     }
 
     /** 連線斷掉：發起的一方重新連線幾次，還是不行就標示連不上 */
