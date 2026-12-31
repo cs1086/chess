@@ -30,7 +30,24 @@ curl --fail --location https://storage.googleapis.com/firebase-preview-drop/emul
 java -jar /tmp/chess-db-emulator-4.11.2.jar --host 127.0.0.1 --port 19037
 ```
 
-第二個終端機啟動指向模擬器的開發站。
+### 資料庫權限規則
+
+啟動上方的模擬器後，在 repo 根目錄另開終端機執行以下指令。已安裝相依套件時可省略 `npm ci`，不需啟動網站或登入服務。
+
+```sh
+npm ci
+npm run test:rules
+```
+
+測試固定使用 `127.0.0.1` 和 `demo-chess-rules`，預設埠為 `19037`。改埠時，模擬器的 `--port` 和測試的 `CHESS_EMULATOR_PORT` 要相同。若已設定 `FIREBASE_DATABASE_EMULATOR_HOST`，它必須與這個本機位址及埠完全相符。
+
+測試會載入根目錄的 `database.rules.json`，用模擬器管理權限在每個案例前重建該測試專案的全部資料。請勿與其他測試共用這個專案或同時跑兩份。多個 Firebase 用戶端以 `mockUserToken` 模擬不同登入方式和玩家，測試取名、斷線、房間、十二款遊戲的交易、語音訊號、計分與管理權限。這些案例檢查資料庫讀寫，未涵蓋 Google 登入畫面或實際語音傳輸。
+
+修改 `scripts/database-rules.ts` 後，先執行 `npm run rules` 產生規則檔並記下版本。`npm test` 不需模擬器，會檢查規則結構、檔案是否與腳本輸出一致，以及計分棋種是否與網站相符。維護與發布步驟見[資料庫權限](../docs/database.md)。若只測規則，完成後可在模擬器終端機按 Ctrl+C。
+
+### 多人流程與畫面
+
+在另一個終端機啟動指向模擬器的開發站。
 
 ```sh
 VITE_DB_EMULATOR_PORT=19037 npm run dev -- --host 127.0.0.1 --port 5390 --strictPort
