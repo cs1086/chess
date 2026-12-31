@@ -28,6 +28,21 @@ SECRET = re.compile(
     rb'["\x27][\w./+=-]{12,}["\x27])')
 
 
+# The Firebase Auth SDK maps server error codes to these fixed messages.
+# New matches after an SDK upgrade must fail until their source is verified.
+FIREBASE_AUTH_ERRORS = {
+    f'{code}:"{message}"'.encode() for code, message in (
+        ('MISSING_CUSTOM_TOKEN', 'internal-error'),
+        ('INVALID_PASSWORD', 'wrong-password'),
+        ('MISSING_PASSWORD', 'missing-password'),
+        ('INVALID_PENDING_TOKEN', 'invalid-credential'),
+        ('INVALID_ID_TOKEN', 'invalid-user-token'),
+        ('MISSING_RECAPTCHA_TOKEN', 'missing-recaptcha-token'),
+        ('INVALID_RECAPTCHA_TOKEN', 'invalid-recaptcha-token'),
+    )
+}
+
+
 def scan(paths, firebase_key=''):
     # Only exempt this build's public Firebase key in the generated SDK config.
     # Other keys in the same bundle, including other Google API keys, still fail.
@@ -39,12 +54,15 @@ def scan(paths, firebase_key=''):
         if path.is_dir():
             continue
         data = path.read_bytes()
+        allowed = ()
         if path.suffix == '.js' and firebase_key:
             # Leave non-Google values visible to the provider-specific patterns.
             replacement = b'' if re.fullmatch(r'AIza[\w-]{35}', firebase_key) else firebase_key.encode()
             data = data.replace(public, b'firebase:"' + replacement + b'",authDomain:', 1)
-        if SECRET.search(data):
-            sys.exit(f'疑似敏感資料：{path}')
+            allowed = FIREBASE_AUTH_ERRORS
+        for match in SECRET.finditer(data):
+            if match[0] not in allowed:
+                sys.exit(f'疑似敏感資料：{path}')
         count += 1
     print(f'已掃描 {count} 個檔案', flush=True)
 
