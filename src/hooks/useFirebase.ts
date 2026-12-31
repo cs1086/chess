@@ -20,7 +20,7 @@ import type { AnyBoardState } from '../games/common/types';
 import { createMatch } from '../games/createMatch';
 import { useRoomJanitor } from './useRoomJanitor';
 import { awayFor, playersAwayFor, LOBBY_HIDE_MS, BIG_TWO_AWAY_MS } from '../firebase/roomPresence';
-import { usePlayerPresence, SESSION_KICKED_KEY } from './usePlayerPresence';
+import { usePlayerPresence } from './usePlayerPresence';
 import { rematchSeats } from '../firebase/roomLifecycle';
 import { watchLobby, watchGame, watchChat, type LobbyData } from '../firebase/subscriptions';
 import { resetStats } from '../firebase/accounts';
@@ -40,7 +40,6 @@ import {
 import type { WwChat, WwState } from '../games/werewolf/types';
 const loadWerewolf = () => Promise.all([import('../games/werewolf/engine'), import('../games/werewolf/ui/commit')]);
 
-export { SESSION_KICKED_KEY };
 export interface Notice { id: number; text: string }
 const ADMIN_ID = 'mouse530';
 

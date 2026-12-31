@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { db, logout, observeLogin } from './firebase/config';
 import { accountId, denied } from './firebase/accounts';
-import { useFirebase, SESSION_KICKED_KEY } from './hooks/useFirebase';
+import { getKickedPlayer, setKickedPlayer } from './firebase/browser';
+import { useFirebase } from './hooks/useFirebase';
 import { useDatabaseHealth } from './hooks/useDatabaseHealth';
 import { Auth } from './components/Auth/Auth';
 import { Connection, SessionKicked } from './components/Auth/SessionKicked';
@@ -35,7 +36,7 @@ export default function App() {
 function OnlineSession({onPractice}: {onPractice: () => void}) {
   const [uid, setUid] = useState<string | null>();
   useEffect(() => observeLogin(next => {
-    if (!next) sessionStorage.removeItem(SESSION_KICKED_KEY);
+    if (!next) setKickedPlayer(null);
     setUid(next);
   }), []);
   const [slow, setSlow] = useState(false);
@@ -83,9 +84,9 @@ function Account({uid, onPractice}: {uid: string; onPractice: () => void}) {
       error={paused ? '留在此頁會自動重試，也可以先玩單機撞球。' : problem ? '暫時無法取得帳號，正在重試。' : null}/>;
   }
   if (!id) return <Auth uid={uid} onRegistered={setId} onLogout={logout} onPractice={onPractice}/>;
-  if (sessionStorage.getItem(SESSION_KICKED_KEY) === id) {
+  if (getKickedPlayer() === id) {
     return <SessionKicked userId={id} onResume={() => {
-      sessionStorage.removeItem(SESSION_KICKED_KEY);
+      setKickedPlayer(null);
       location.reload();
     }} onLogout={logout} />;
   }

@@ -6,7 +6,7 @@ import {
 import {
     HOST_AWAY_MS, MEMBER_AWAY_MS, ROOM_ABANDONED_MS, TAKEOVER_STEP, playersAwayFor, sweepRoom,
 } from '../src/firebase/roomPresence';
-import { embeddedBrowser, externalLink, loginProblem } from '../src/firebase/browser';
+import { embeddedBrowser, externalLink, getKickedPlayer, loginProblem, setKickedPlayer } from '../src/firebase/browser';
 import { zeroStats } from '../src/firebase/accounts';
 import { alreadyScored, scorePatch } from '../src/games/common/stats';
 import { createGomoku } from '../src/games/gomoku/game';
@@ -37,7 +37,25 @@ test('登入環境與提示，LINE 連結保留其他參數和片段', () => {
     }
     assert.match(loginProblem({ code: 'auth/popup-blocked' }), /彈出/);
     assert.match(loginProblem({ code: 'auth/network-request-failed' }), /網路/);
+    const message = '瀏覽器無法儲存登入資料，空間可能已滿或被封鎖。請調整設定後再試，或改用其他瀏覽器。';
+    assert.equal(loginProblem({ code: 'auth/web-storage-unsupported' }), message);
+    assert.equal(loginProblem(new DOMException('Storage full', 'QuotaExceededError')), message);
     assert.match(loginProblem({}), /稍後/);
+});
+
+test('分頁儲存被封鎖或操作失敗時，略過被請出的標記', t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+        else Reflect.deleteProperty(globalThis, 'sessionStorage');
+    });
+    const fail = () => { throw new DOMException('Storage disabled', 'SecurityError'); };
+    for (const descriptor of [{ get: fail }, { value: { getItem: fail, setItem: fail, removeItem: fail } }]) {
+        Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, ...descriptor });
+        setKickedPlayer('A');
+        assert.equal(getKickedPlayer(), null);
+        setKickedPlayer(null);
+    }
 });
 
 test('依時間再依 ID 排位，最新戰績、等待室與對局超額、觀戰和缺少名單', () => {
