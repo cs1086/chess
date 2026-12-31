@@ -60,6 +60,34 @@ async function tablePoint(p,x,y) {
     await p.mouse.click(rect.x+rect.width*(portrait?1-y:x),rect.y+rect.height*(portrait?x:y));
 }
 
+function headerLayout(p) {
+    return p.locator('.pool-header').evaluate(async header => {
+        await document.fonts.ready;
+        const viewport = document.documentElement;
+        const wrapped = [...header.querySelectorAll('button')].filter(button => {
+            const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+            const lines = new Set();
+            const range = document.createRange();
+            while (text.nextNode()) {
+                range.selectNodeContents(text.currentNode);
+                for (const rect of range.getClientRects()) {
+                    if (rect.width > 0 && rect.height > 0) lines.add(Math.round(rect.top));
+                }
+            }
+            return lines.size > 1;
+        }).map(button => button.textContent.trim());
+        const main = header.closest('main');
+        const title = document.createRange();
+        title.selectNode(header.querySelector('h1').lastChild);
+        return {
+            wrapped,
+            headerOverflow:header.scrollWidth - header.clientWidth,
+            pageOverflow:Math.max(viewport.scrollWidth - viewport.clientWidth, main.scrollWidth - main.clientWidth),
+            titleWidth:title.getBoundingClientRect().width,
+        };
+    });
+}
+
 async function local() {
     const p = await home(phone);
     await btn(p,'撞球').click();
@@ -81,34 +109,10 @@ async function local() {
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
     await btn(p,'進入大廳').waitFor();
-    for (const width of [320,390,393]) {
+    for (const width of [320,390,391,393]) {
         await p.setViewportSize({...phone,width});
         await p.goto(url+'?practice=pool');
-        const layout = await p.locator('.pool-header').evaluate(async header => {
-            await document.fonts.ready;
-            const viewport = document.documentElement;
-            const wrapped = [...header.querySelectorAll('button')].filter(button => {
-                const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
-                const lines = new Set();
-                const range = document.createRange();
-                while (text.nextNode()) {
-                    range.selectNodeContents(text.currentNode);
-                    for (const rect of range.getClientRects()) {
-                        if (rect.width > 0 && rect.height > 0) lines.add(Math.round(rect.top));
-                    }
-                }
-                return lines.size > 1;
-            }).map(button => button.textContent.trim());
-            const main = header.closest('main');
-            const title = document.createRange();
-            title.selectNode(header.querySelector('h1').lastChild);
-            return {
-                wrapped,
-                headerOverflow:header.scrollWidth - header.clientWidth,
-                pageOverflow:Math.max(viewport.scrollWidth - viewport.clientWidth, main.scrollWidth - main.clientWidth),
-                titleWidth:title.getBoundingClientRect().width,
-            };
-        });
+        const layout = await headerLayout(p);
         assert.deepEqual(layout.wrapped, [], `${width}px 標題列按鈕斷行`);
         assert.equal(layout.headerOverflow, 0, `${width}px 標題列橫向溢出`);
         assert.equal(layout.pageOverflow, 0, `${width}px 頁面橫向溢出`);
@@ -155,6 +159,10 @@ async function match() {
     await surface(b).waitFor();
     await row(c).getByRole('button',{name:/觀戰/}).click();
     await c.getByText('觀戰中').waitFor();
+    const layout = await headerLayout(c);
+    assert.deepEqual(layout.wrapped, [], `${phone.width}px 觀戰標題列按鈕斷行`);
+    assert.equal(layout.headerOverflow, 0, `${phone.width}px 觀戰標題列橫向溢出`);
+    assert.equal(layout.pageOverflow, 0, `${phone.width}px 觀戰頁面橫向溢出`);
     await screen(a,'Host');
     await screen(c,'Spect');
     await btn(c,'規則').click();
