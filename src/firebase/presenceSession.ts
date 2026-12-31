@@ -39,7 +39,7 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         if (!active()) return;
         kicked = true;
         setConnected(false);
-        // 已被接手的分頁重新載入前，先取消自己的斷線登記。
+        // 通知畫面已被接手前，先取消這個分頁的斷線登記。
         let timer: ReturnType<typeof setTimeout> | undefined;
         const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 1500); });
         await Promise.race([onDisconnect(userRef).cancel().catch(() => limit), limit]);

@@ -57,9 +57,9 @@ interface GameSnapshot {
     werewolf?: { state: WwState; chat: WwChat[] };
 }
 
-export const useFirebase = (userId: string) => {
+export const useFirebase = (userId: string, onKicked: () => void) => {
     const isAdmin = userId === ADMIN_ID;
-    const { connected, user, serverOffset, loginError } = usePlayerPresence(userId, isAdmin);
+    const { connected, user, serverOffset, loginError } = usePlayerPresence(userId, isAdmin, onKicked);
     const [readError, setReadError] = useState<string | null>(null);
     const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
     const [chat, setChat] = useState<{ room: string; messages: ChatMessage[] }>();

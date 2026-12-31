@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { db, logout, observeLogin } from './firebase/config';
 import { accountId, denied } from './firebase/accounts';
 import { getKickedPlayer, setKickedPlayer } from './firebase/browser';
@@ -57,6 +57,13 @@ function OnlineSession({onPractice}: {onPractice: () => void}) {
 
 function Account({uid, onPractice}: {uid: string; onPractice: () => void}) {
   const [id, setId] = useState<string | null>();
+  const [kickedId, setKickedId] = useState(getKickedPlayer);
+  const onKicked = useCallback(() => {
+    if (!id) return;
+    // 直接卸載 Player，分頁標記只用於玩家自己重新整理後恢復提示。
+    setKickedId(id);
+    setKickedPlayer(id);
+  }, [id]);
   const [problem, setProblem] = useState<'paused' | 'network'>();
   const disabled = useDatabaseHealth(id !== undefined);
   useEffect(() => {
@@ -84,16 +91,16 @@ function Account({uid, onPractice}: {uid: string; onPractice: () => void}) {
       error={paused ? '留在此頁會自動重試，也可以先玩單機撞球。' : problem ? '暫時無法取得帳號，正在重試。' : null}/>;
   }
   if (!id) return <Auth uid={uid} onRegistered={setId} onLogout={logout} onPractice={onPractice}/>;
-  if (getKickedPlayer() === id) {
+  if (kickedId === id) {
     return <SessionKicked userId={id} onResume={() => {
       setKickedPlayer(null);
       location.reload();
     }} onLogout={logout} />;
   }
-  return <FirstConnection id={id} onPractice={onPractice}/>;
+  return <FirstConnection id={id} onPractice={onPractice} onKicked={onKicked}/>;
 }
 
-type PlayerProps = { id: string; onPractice: () => void };
+type PlayerProps = { id: string; onPractice: () => void; onKicked: () => void };
 
 // 共用登入的背景分頁等到第一次可見才接手，已上線的玩家切換分頁時保留連線。
 function FirstConnection(props: PlayerProps) {
@@ -110,8 +117,8 @@ function FirstConnection(props: PlayerProps) {
   return started ? <Player {...props}/> : <Connection error={null} onLogout={logout}/>;
 }
 
-function Player({id, onPractice}: PlayerProps) {
-  const session = useFirebase(id);
+function Player({id, onPractice, onKicked}: PlayerProps) {
+  const session = useFirebase(id, onKicked);
   const { user, connected, roomsLoaded, loginError, notice, currentRoom, leaderboard } = session;
   const disabled = useDatabaseHealth(connected);
   if (disabled) return <Connection unavailable error="線上對戰資料庫已停用，需由管理員重新啟用。留在此頁會自動重試，也可以先玩單機撞球。" onLogout={logout} onPractice={onPractice} />;

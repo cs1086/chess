@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { watchPlayer } from '../firebase/presenceSession';
-import { setKickedPlayer } from '../firebase/browser';
 import { db } from '../firebase/config';
 import type { UserProfile } from '../types';
 
-export function usePlayerPresence(id: string | null, isAdmin: boolean) {
+export function usePlayerPresence(id: string | null, isAdmin: boolean, onKicked: () => void) {
     const [sessionId] = useState(() => Math.random().toString(36).slice(2));
     const [user, setUser] = useState<UserProfile | null>(null);
     const [connected, setConnected] = useState<boolean | null>(null);
@@ -14,13 +13,9 @@ export function usePlayerPresence(id: string | null, isAdmin: boolean) {
     useEffect(() => {
         if (!id) return;
         return watchPlayer(db, id, sessionId, isAdmin, {
-            setUser, setConnected, setLoginError, setServerOffset,
-            onKicked() {
-                setKickedPlayer(id);
-                window.location.reload();
-            },
+            setUser, setConnected, setLoginError, setServerOffset, onKicked,
         }).close;
-    }, [id, sessionId, isAdmin]);
+    }, [id, sessionId, isAdmin, onKicked]);
 
     return { user, connected, loginError, serverOffset };
 }

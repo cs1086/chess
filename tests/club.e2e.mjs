@@ -61,7 +61,8 @@ async function loginFlow() {
     for (const interrupted of [false, true]) await tabLogout(interrupted);
     await offlineLogout();
     await hiddenTab();
-    console.log('登入、取名、保留名稱、跨分頁與離線登出、背景分頁、內建瀏覽器和 390px 手機檢查通過');
+    await fullSessionTakeover();
+    console.log('登入、取名、保留名稱、跨分頁與離線登出、背景分頁、分頁儲存已滿時換裝置、內建瀏覽器和 390px 手機檢查通過');
 }
 
 async function waitOffline(id) {
@@ -116,6 +117,10 @@ async function tabLogout(interrupted) {
         }
         await waitOffline(id);
         if (room) await checkSeat(room, id);
+        // 不論哪一頁登出，被接手的那一頁再登入時都能直接回到大廳或原房間。
+        await second.close();
+        await resumeAccount(first, id);
+        await btn(first, room ? '離開房間' : '登出').waitFor();
     } finally {
         await context.close();
         await clearRoom(room);
@@ -199,6 +204,54 @@ async function hiddenTab() {
         assert.equal(await ui.admin(path), active);
         assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), true);
     } finally { await context.close(); }
+}
+
+async function fullSessionTakeover() {
+    const id = 'full' + stamp;
+    const path = 'v2/users/' + id;
+    const kicked = page => page.getByRole('heading', { name: '已在其他裝置登入' });
+    const first = await browser.newPage({ viewport: desktop });
+    first.setDefaultTimeout(8500);
+    first.on('pageerror', error => errors.push(error));
+    let second;
+    try {
+        // 只讓舊裝置的分頁儲存寫滿，重新載入後仍可從本機儲存恢復同一個帳號。
+        await first.addInitScript(() => {
+            const setItem = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+                if (this === sessionStorage) {
+                    if (key === 'chess_session_kicked') window.kickWriteFailed = true;
+                    throw new DOMException('Storage full', 'QuotaExceededError');
+                }
+                return setItem.call(this, key, value);
+            };
+        });
+        await signIn(first, id);
+        const original = await ui.admin(path + '/sessionId');
+        second = await player('full');
+        const active = await ui.admin(path + '/sessionId');
+        assert.ok(active && active !== original);
+        await first.bringToFront();
+        await kicked(first).waitFor();
+        // 留時間給可能的自動重載和重新上線，再確認連線仍屬於新裝置。
+        await first.waitForTimeout(500);
+        assert.equal(await first.evaluate(() => window.kickWriteFailed), true);
+        assert.ok(await kicked(first).isVisible());
+        assert.ok(await btn(second, '登出').isVisible());
+        const profile = await ui.admin(path);
+        assert.equal(profile.sessionId, active);
+        assert.equal(profile.isOnline, true);
+
+        await btn(first, '在這裡繼續').click();
+        await btn(first, '登出').waitFor();
+        await kicked(second).waitFor();
+        const resumed = await ui.admin(path);
+        assert.ok(resumed.sessionId && resumed.sessionId !== active);
+        assert.equal(resumed.isOnline, true);
+    } finally {
+        await first.close();
+        await second?.close();
+    }
 }
 
 async function player(id, viewport=desktop) {
@@ -394,8 +447,15 @@ async function waitingRoom() {
         await c.getByRole('dialog').locator('tbody tr').first().waitFor();
         assert.ok(await c.locator('tbody tr').count() <= 10);
         await c.keyboard.press('Escape');
+        const path = 'v2/users/east' + stamp + '/sessionId';
+        await a.evaluate(() => { window.beforeTakeover = true; });
         takeover=await player('east');
         await btn(a,'在這裡繼續').waitFor();
+        assert.equal(await a.evaluate(() => window.beforeTakeover), true, '被接手時不應重新載入');
+        const active = await ui.admin(path);
+        await a.reload();
+        await a.getByRole('heading', { name: '已在其他裝置登入' }).waitFor();
+        assert.equal(await ui.admin(path), active);
         await shot(a,'session');
         await btn(a,'在這裡繼續').click();
         await btn(takeover,'登出並切換 Google 帳號').click();

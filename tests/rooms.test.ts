@@ -58,6 +58,31 @@ test('分頁儲存被封鎖或操作失敗時，略過被請出的標記', t => 
     }
 });
 
+test('分頁儲存寫滿後仍能讀取及清除接手標記，無法保存新標記時不丟錯', t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+        else Reflect.deleteProperty(globalThis, 'sessionStorage');
+    });
+    const data = new Map<string, string>();
+    let full = false;
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem(key: string, value: string) {
+            if (full) throw new DOMException('Storage full', 'QuotaExceededError');
+            data.set(key, value);
+        },
+        removeItem: (key: string) => data.delete(key),
+    } });
+    setKickedPlayer('A');
+    full = true;
+    assert.equal(getKickedPlayer(), 'A');
+    setKickedPlayer(null);
+    assert.equal(getKickedPlayer(), null);
+    setKickedPlayer('B');
+    assert.equal(getKickedPlayer(), null);
+});
+
 test('依時間再依 ID 排位，最新戰績、等待室與對局超額、觀戰和缺少名單', () => {
     const r = room();
     assert.equal(r.name, 'A 的房間');
