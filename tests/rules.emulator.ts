@@ -11,7 +11,7 @@ import {
 import { rulesVersion, scoredBoards } from '../scripts/database-rules';
 import { boardModuleOfKind } from '../src/games/registry';
 import { createGomoku, normalizeGomoku, playGomoku } from '../src/games/gomoku/game';
-import { finish } from '../src/games/common/envelope';
+import { claimAbandon, finish, resign } from '../src/games/common/envelope';
 import { createPool, normalizePool, shootPool } from '../src/games/pool/game';
 import { normalizeSevensState } from '../src/games/sevens/normalize';
 import { runBotStep as stepSevens } from '../src/games/sevens/control';
@@ -1045,18 +1045,66 @@ test('戰績只按終局原因加記認輸或離線判負', async () => {
     }
 });
 
-test('戰績核對房種、棋局、終局、真人與雙方實際在座', async () => {
+test('戰績在對手離線逾十分鐘被清出名單後，仍可判定離線獲勝並計分', async () => {
+    await write(a, open());
+    await write(b, { 'users/乙/isOnline': false, 'users/乙/lastOnline': now() });
+    await denied(erase(outside, 'members/r/乙'));
+    const lastOnline = Date.now() - 660000;
+    await admin('v2/users/乙/lastOnline', lastOnline);
+    await erase(outside, 'members/r/乙');
+    assert.equal(await read(a, 'members/r/乙'), null);
+    assert.equal(await read(a, round + '/seats/乙'), true);
+
+    await transact(a, game, s => claimAbandon(normalizeGomoku(s), 0, Date.now()));
+    await put(a, round + '/ended', 'g');
+    await write(a, score('abandon'));
+    const users = await read(a, 'users');
+    const last = { room: 'r', game: 'g' };
+    assert.deepEqual(users.甲, { ...profile(), wins: 1, last });
+    assert.deepEqual(users.乙, { ...profile(), isOnline: false, lastOnline, losses: 1, runaways: 1, last });
+    assert.deepEqual(await admin('v2/results/r/g'), { winner: '甲', loser: '乙', reason: 'abandon' });
+});
+
+test('戰績在輸家認輸後先離房時，只能由留下的贏家補記', async () => {
+    await write(a, open());
+    await transact(b, game, s => resign(normalizeGomoku(s), 1, Date.now()));
+    await put(b, round + '/ended', 'g');
+    await erase(b, 'members/r/乙');
+    await denied(write(b, score()));
+    assert.equal(await admin('v2/results/r/g'), null);
+    await write(a, score());
+    const users = await read(a, 'users');
+    const last = { room: 'r', game: 'g' };
+    assert.deepEqual(users.甲, { ...profile(), wins: 1, last });
+    assert.deepEqual(users.乙, { ...profile(), losses: 1, surrenders: 1, last });
+    await denied(write(a, score()));
+});
+
+test('戰績在贏家轉為觀戰後，只能由仍在座的輸家提交', async () => {
+    await playing(ended());
+    await put(a, 'members/r/甲', join('watch'));
+    await denied(write(a, score()));
+    await write(b, score());
+    assert.equal(await read(b, 'users/甲/wins'), 1);
+    assert.equal(await read(b, 'users/乙/losses'), 1);
+});
+
+test('戰績核對房種、棋局、終局、真人、雙方座位與提交人', async () => {
     await playing(ended());
     for (const [path, bad] of Object.entries({
         'rooms/r/gameType': 'pool', 'rooms/r/match/gameId': 'new', 'rooms/r/match/seats/乙': null,
-        'rooms/r/match/seats/甲': null, 'members/r/乙': null, 'members/r/甲/role': 'watch',
+        'rooms/r/match/seats/甲': null,
         'games/r/g/kind': 'pool', 'games/r/g/end/winner': 2, 'games/r/g/status': 'playing',
         'games/r/g/end/reason': 'abandon', 'games/r/g/seats/1/id': 'bot_1', 'games/r/g/end/winner/unknown': true,
     })) {
         await admin('v2/' + path, bad);
-        await denied(write(a, score()), path);
+        for (const db of [a, b]) await denied(write(db, score()), path);
         await playing(ended());
     }
+    // 即使有當局座位，第三人也不能代替勝負雙方提交。
+    await admin('v2/rooms/r/match/seats/候', true);
+    await denied(write(extra, score()));
+    await playing(ended());
     await admin('v2/games/r/g/kind', 'chess');
     await denied(write(a, score()), '棋種不符');
     await playing(ended());

@@ -50,7 +50,8 @@ const waiting = `!${room}.child('match').exists()`;
 const role = (id: string) => `${members}.child(${id}).child('role').val()`;
 const isPlayer = (id: string) => `${role(id)} === 'player'`;
 const isHost = all(`${me} === ${hostId}`, isPlayer(me));
-const seated = (id: string) => all(isPlayer(id), `${room}.child('match/seats').child(${id}).val() === true`);
+const hasSeat = (id: string) => `${room}.child('match/seats').child(${id}).val() === true`;
+const seated = (id: string) => all(isPlayer(id), hasSeat(id));
 const canView = `(${role(me)} === 'watch' || (${seated(me)}))`;
 const canReadGame = all(hasId, `${room}.exists()`, `${currentGame} === $g`, canView);
 const canReadVoice = all(canReadGame, isWerewolf);
@@ -513,6 +514,7 @@ function increased(id: string, field: string) {
     return `${profileAfter(id)}.child('${field}').val() === ${profile(id)}.child('${field}').val() + 1`;
 }
 
+// 開局時已核對雙方座位。對手離房後，仍在座的當事人可以補記這一局。
 const results = {
     '.write': clearCollection,
     $r: {
@@ -521,9 +523,9 @@ const results = {
             '.write': all(hasId, createOnly, `${currentGame} === $g`, `${nextGame} === $g`, `(${boardMatches(game)})`),
             '.validate': all(
                 "newData.hasChildren(['winner', 'loser', 'reason'])",
-                `${winner} !== ${loser}`, `(${winner} === ${me} || ${loser} === ${me})`,
+                `${winner} !== ${loser}`, `(${winner} === ${me} || ${loser} === ${me})`, seated(me),
                 `${game}.child('status').val() === 'ended'`, `${reason} === ${game}.child('end/reason').val()`,
-                `((${outcome(0)}) || (${outcome(1)}))`, seated(winner), seated(loser),
+                `((${outcome(0)}) || (${outcome(1)}))`, hasSeat(winner), hasSeat(loser),
                 lastIsThisGame(winner), lastIsThisGame(loser),
                 increased(winner, 'wins'), increased(loser, 'losses'),
                 `(${reason} !== 'resign' || ${increased(loser, 'surrenders')})`,
