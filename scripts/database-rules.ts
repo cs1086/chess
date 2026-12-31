@@ -552,7 +552,7 @@ export function databaseRulesJson() {
 }
 
 // esbuild 會把這支腳本打包進測試，測試執行時只能比對，不能改寫規則檔。
-if (import.meta.main && basename(import.meta.filename) === 'database-rules.ts') {
+if (basename(process.argv[1] ?? '') === 'database-rules.ts') {
     writeFileSync(new URL('../database.rules.json', import.meta.url), databaseRulesJson());
     console.log(`資料庫規則版本 ${rulesVersion}`);
 }
