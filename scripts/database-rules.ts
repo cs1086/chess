@@ -22,7 +22,7 @@ const noOtherFields = { '.validate': false };
 const text = (limit: number) => `newData.isString() && newData.val().length > 0 && newData.val().length <= ${limit}`;
 const matches = (pattern: string) => `newData.isString() && newData.val().matches(/^${pattern}$/)`;
 const playerId = '[一-龥a-zA-Z0-9_-]{1,15}';
-const humanId = all(matches(playerId), "!newData.val().toLowerCase().beginsWith('bot_')");
+const humanId = all(matches(playerId), "!newData.val().toLowerCase().beginsWith('bot_')", "newData.val() !== '__proto__'");
 const key = '[A-Za-z0-9_-]{1,64}';
 const timestamp = 'newData.val() === now';
 const createOnly = '!data.exists() && newData.exists()';

@@ -1211,3 +1211,8 @@ test('兩房局號相同時，同一人的勝場或敗場不能只記一次', as
         assert.equal(await read(a, 'users/甲/' + (winner === 0 ? 'wins' : 'losses')), 2);
     }
 });
+
+test('玩家 ID 不能使用 __proto__', async () => {
+    await denied(write(fresh, register('__proto__')));
+    assert.equal(await admin('v2/accounts/new'), null);
+});
