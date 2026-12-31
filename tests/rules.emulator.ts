@@ -54,6 +54,7 @@ async function admin(path: string, data?: unknown) {
 
 setLogLevel('error'); // 預期拒絕另由 denied 核對錯誤碼
 const clients: Database[] = [];
+const passwordClient = new Map<Database, Database>();
 type Provider = 'google.com' | 'anonymous' | 'password' | 'custom';
 function client(uid?: string, provider: Provider = 'google.com') {
     const app = initializeApp({ projectId: project, databaseURL: base + ns }, 'rules-' + clients.length);
@@ -62,6 +63,7 @@ function client(uid?: string, provider: Provider = 'google.com') {
         mockUserToken: { sub: uid, firebase: { sign_in_provider: provider, identities: {} } },
     } : undefined);
     clients.push(db);
+    if (uid && provider === 'google.com') passwordClient.set(db, client(uid, 'password'));
     return db;
 }
 
@@ -109,17 +111,30 @@ after(async () => {
 });
 
 const at = (db: Database, path: string) => ref(db, 'v2/' + path);
-const put = (db: Database, path: string, value: unknown) => set(at(db, path), value);
-const read = async (db: Database, path: string) => (await get(at(db, path))).val();
-const erase = (db: Database, path: string) => remove(at(db, path));
 type Patch = Record<string, unknown>;
-const write = (db: Database, values: Patch) => update(ref(db, 'v2'), values);
 async function denied(operation: Promise<unknown>, label = '') {
     await assert.rejects(operation, /permission[_ ]denied/i, label);
 }
+
+// 同一個 uid、相同的資料和路徑，只換登入方式。先測拒絕，避免成功寫入改變前置條件。
+async function withProviderCheck<T>(db: Database, path: string, operation: (client: Database) => Promise<T>) {
+    const password = passwordClient.get(db);
+    if (password) await denied(operation(password), '密碼登入 ' + path);
+    return operation(db);
+}
+const put = (db: Database, path: string, value: unknown) =>
+    withProviderCheck(db, path, c => set(at(c, path), value));
+const read = (db: Database, path: string) =>
+    withProviderCheck(db, path, async c => (await get(at(c, path))).val());
+const erase = (db: Database, path: string) =>
+    withProviderCheck(db, path, c => remove(at(c, path)));
+const write = (db: Database, values: Patch) =>
+    withProviderCheck(db, Object.keys(values).join(', '), c => update(ref(c, 'v2'), values));
+const append = (db: Database, path: string, value: unknown) =>
+    withProviderCheck(db, path, async c => push(at(c, path), value));
 async function transact(db: Database, path: string, change: (value: Record<string, unknown>) => unknown) {
-    const result = await runTransaction(at(db, path), raw => raw ? toFirebaseValue(change(raw)) : raw,
-        { applyLocally: false });
+    const result = await withProviderCheck(db, path, c => runTransaction(at(c, path),
+        raw => raw ? toFirebaseValue(change(raw)) : raw, { applyLocally: false }));
     assert.ok(result.committed && result.snapshot.exists(), path);
     return result.snapshot.val();
 }
@@ -203,6 +218,16 @@ test('取名、完整初始資料與換裝置', async () => {
     await denied(put(fresh, 'users/' + id + '/name', '甲'));
 });
 
+test('取名對照只能寫本人，既有帳號不能重新登記名稱', async () => {
+    await denied(put(a, 'accounts/other', '甲'));
+    await denied(erase(fresh, 'names/free'));
+    await admin('v2/names/甲', null);
+    await denied(put(a, 'names/甲', 'u1'));
+    // 只缺帳號對照時，單獨測這條路徑，避免由 names 和 users 同時擋下密碼登入。
+    await admin('v2/accounts/u2', null);
+    await put(b, 'accounts/u2', '乙');
+});
+
 test('取名拒絕格式、重名、代辦與不完整登記', async () => {
     for (const bad of ['AbC', 'abc', 'aBc', 'x!', 'あ', '龦', 'bot_x', 'BoT_a', 'abcdefghijklmnop', '人馬王']) {
         await denied(write(fresh, register(bad)), bad);
@@ -277,6 +302,26 @@ test('線上狀態和玩家欄位只准本人操作且保留戰績', async () =>
     await denied(erase(manager, 'users'));
     await denied(write(a, { 'users/甲/isOnline': false, 'users/乙/isOnline': false }));
     assert.equal(await admin('v2/users/甲/isOnline'), true);
+});
+
+test('戰績逐欄與整份玩家資料都不能自行改分，只有管理員能逐欄歸零', async () => {
+    const path = 'users/甲';
+    const player = { ...profile(), wins: 2, losses: 2, surrenders: 2, runaways: 2, rejections: 2 };
+    await admin('v2/' + path, player);
+    for (const field of Object.keys(zero)) {
+        const counter = path + '/' + field;
+        for (const value of [0, 1, 3]) {
+            await denied(put(a, counter, value), counter);
+            await denied(put(a, path, { ...player, [field]: value }), counter);
+        }
+    }
+    assert.deepEqual(await read(a, path), player);
+    for (const field of Object.keys(zero)) {
+        const counter = path + '/' + field;
+        await put(manager, counter, 0);
+        // 原值已是 0，排除計數變動限制，只測其他玩家能否取得歸零寫權。
+        await denied(put(b, counter, 0), counter);
+    }
 });
 
 function create(gameType: GameType = 'gomoku', password = ''): Patch {
@@ -427,6 +472,32 @@ test('準備、改設定、拒絕觀戰與請出', async () => {
     assert.ok(await read(b, 'rooms/r/kicked/乙') > 123);
 });
 
+test('非房主及已離席的房主都不能改設定、請人、交棒或刪房', async () => {
+    const revision = { 'rooms/r/rev': increment(1) };
+    const options = { minPlayers: 3, maxPlayers: 5, allowSpectators: false, fillWithBots: true, options: { mode: 'new' } };
+    await admin('v2/rooms/r/maxPlayers', 4);
+    const changes = [revision, ...Object.entries(options).map(([key, value]) =>
+        ({ ...revision, [room + '/' + key]: value }))];
+    const kick = { 'members/r/乙': null, 'rooms/r/kicked/乙': now() };
+    await denied(write(a, { 'members/r/甲': null, 'rooms/r/kicked/甲': now() }));
+    for (const db of [extra, a]) {
+        if (db === a) await erase(a, 'members/r/甲');
+        for (const change of changes) await denied(write(db, change), Object.keys(change).join(', '));
+        await denied(erase(db, 'members/r/乙'));
+        // 乙離線已逾時，任何已取 ID 的人都能清名單，但只有在房的房主能寫 kicked。
+        await admin('v2/users/乙/isOnline', false);
+        await denied(write(db, kick));
+        await admin('v2/users/乙/isOnline', true);
+        await denied(put(db, 'rooms/r/hostId', '乙'));
+        await denied(erase(db, room));
+        await denied(write(db, { [room]: null, 'members/r': null }));
+    }
+    await put(a, 'members/r/甲', join());
+    for (const change of changes) await write(a, change);
+    await write(a, kick);
+    assert.equal(await read(a, 'rooms/r/rev'), changes.length);
+});
+
 test('交棒、主動離開及房主離線接手', async () => {
     const path = 'rooms/r/hostId';
     await denied(put(a, path, 'AbC'));
@@ -435,6 +506,9 @@ test('交棒、主動離開及房主離線接手', async () => {
     await admin('v2/users/甲', { ...profile(), isOnline: false, lastOnline: Date.now() - 10000 });
     await denied(put(b, path, '乙'));
     await admin('v2/users/甲/lastOnline', Date.now() - 25000);
+    await admin('v2/users/乙/isOnline', false);
+    await denied(put(b, path, '乙'));
+    await admin('v2/users/乙/isOnline', true);
     await denied(put(b, path, '候'));
     await denied(put(watch, path, '觀'));
     await denied(put(outside, path, 'AbC'));
@@ -469,6 +543,29 @@ test('刪房與名單不可互相授權，離線整理逐人判斷', async () =>
     assert.equal(await read(outside, room), null);
 });
 
+test('刪房與清理過期名單、舊局及各集合殘留都必須先取 ID', async () => {
+    const guest = client();
+    async function clean(path: string) {
+        assert.ok(await admin('v2/' + path), path);
+        for (const db of [guest, fresh]) await denied(erase(db, path), path);
+        await erase(outside, path);
+        assert.equal(await admin('v2/' + path), null, path);
+    }
+    await admin('v2/rooms/empty', lobby());
+    await clean('rooms/empty');
+    await admin('v2/users/乙/isOnline', false);
+    await clean('members/r/乙');
+    await admin('v2/games/r/old', start());
+    await admin('v2/voice/r/old', { peers: { 甲: peer('a') } });
+    await clean('games/r/old');
+    await clean('voice/r/old');
+    for (const collection of collections.slice(1)) {
+        const path = collection + '/orphan';
+        await admin('v2/' + path, collection === 'secrets' ? 'demo' : { old: 1 });
+        await clean(path);
+    }
+});
+
 test('對局中的玩家需離線十分鐘，觀戰者一分鐘', async () => {
     await playing();
     const old = { isOnline: false, lastOnline: Date.now() - 70000 };
@@ -484,7 +581,7 @@ test('對局中的玩家需離線十分鐘，觀戰者一分鐘', async () => {
 
 test('房內聊天只新增本人內容，孤兒聊天不可讀', async () => {
     const path = 'chat/r', message = { from: '甲', content: '棋'.repeat(300), timestamp: now() };
-    const added = await push(at(a, path), message);
+    const added = await append(a, path, message);
     assert.equal((await read(watch, path))[added.key!].from, '甲');
     await denied(read(outside, path));
     await denied(put(outside, path + '/o', { ...message, from: 'AbC' }));
@@ -658,6 +755,24 @@ test('非房主、沒有對局、錯誤座位與假遊戲不可開局', async ()
     await denied(write(a, score('five')));
 });
 
+test('非房主不能開局，房主也必須在新一局的座位中', async () => {
+    await admin('v2/rooms/r', lobby('werewolf'));
+    await denied(write(b, open(wolf())));
+    await denied(write(a, { ...open(wolf()), [round]: { ...match, seats: { 乙: true } } }));
+    await write(a, open(wolf()));
+    await write(b, close);
+    // 回到等待室後，當局座位已清空，不能把已關閉的局號刪掉。
+    await denied(erase(a, room + '/closed'));
+});
+
+test('對局讀寫只剩 match 待清理時，仍須是當局在座玩家', async () => {
+    // 由管理權限預置已寫 closed、已清牌局的資料，單獨驗證 match 的刪除權限。
+    await admin('v2/rooms/r', { ...lobby(), match, closed: 'g' });
+    await erase(b, 'members/r/乙');
+    for (const db of [outside, extra, b, watch]) await denied(erase(db, round));
+    await erase(a, round);
+});
+
 test('對局讀寫區分外人、觀戰、未入座及已離開者', async () => {
     await playing();
     assert.equal((await read(watch, game)).kind, 'gomoku');
@@ -745,7 +860,7 @@ test('狼人殺分開交易狀態與新增聊天，不得整局覆寫聊天', as
     });
     await denied(put(watch, state, initial.state));
     await put(a, state + '/other', 1);
-    const sent = await push(at(b, chat), msg);
+    const sent = await append(b, chat, msg);
     assert.equal((await read(watch, chat))[sent.key!].from, '乙');
     await denied(put(a, chat + '/m', msg));
     await denied(put(b, chat + '/m', { ...msg, text: 'a'.repeat(201) }));
@@ -761,6 +876,46 @@ test('狼人殺分開交易狀態與新增聊天，不得整局覆寫聊天', as
 const voice = 'voice/r/g/';
 const peer = (session: string, speaker = true) => ({ session, speaker, at: now() });
 const offer = { from: '甲', fs: 'a', ts: 'b', kind: 'offer', sdp: 'test' };
+
+test('狼人殺逐一核對房外、無座、已離開和觀戰者的對局、聊天與語音權限', async () => {
+    await playing(wolf(), 'werewolf');
+    const peers = voice + 'peers', talk = voice + 'talk', inbox = voice + 'inbox/';
+    const state = game + '/state', chat = game + '/chat/m';
+    const message = (from: string) => ({ from, channel: 'public', text: '測試', after: 0, at: now(), day: 1 });
+    await put(a, peers + '/甲', peer('a'));
+    await put(a, talk + '/甲', 'a');
+    await erase(b, 'members/r/乙'); // 保留 match/seats/乙
+    for (const [db, id] of [[outside, 'AbC'], [extra, '候'], [b, '乙']] as const) {
+        const mine = inbox + id;
+        await admin('v2/' + mine, { m: offer, other: offer });
+        for (const path of [peers, talk, mine, game]) await denied(read(db, path), path + ' ' + id);
+        await denied(put(db, peers + '/' + id, peer('p', false)));
+        await denied(put(db, inbox + '甲/m', { ...offer, from: id }));
+        await denied(erase(db, mine + '/m'));
+        await denied(put(db, chat, message(id)));
+        await denied(put(db, state + '/rev', 2));
+        await denied(put(db, round + '/ended', 'g'));
+        await denied(write(db, close));
+    }
+
+    // 乙以觀戰身分回來，舊的座位仍在。觀和乙分別覆蓋沒有座位及座位殘留兩種情況。
+    await put(b, 'members/r/乙', join('watch'));
+    for (const [db, id] of [[watch, '觀'], [b, '乙']] as const) {
+        await put(db, peers + '/' + id, peer(id, false));
+        assert.equal((await read(db, peers))[id].speaker, false);
+        assert.equal((await read(db, talk)).甲, 'a');
+        await denied(put(db, talk + '/' + id, id));
+        await denied(put(db, peers + '/' + id, peer(id)));
+        await denied(put(db, state + '/rev', 2));
+        await denied(put(db, round + '/ended', 'g'));
+        await denied(write(db, close));
+        await append(db, game + '/chat', message(id));
+        await append(db, inbox + '甲', { ...offer, from: id });
+    }
+    await put(a, state + '/rev', 2);
+    await put(a, round + '/ended', 'g');
+    await write(a, close);
+});
 
 test('狼人殺語音名單、本人發話、收件人信箱與清理', async () => {
     await playing(wolf(), 'werewolf');
@@ -781,7 +936,7 @@ test('狼人殺語音名單、本人發話、收件人信箱與清理', async ()
     await denied(put(watch, peers + '/觀', peer('w')));
     await denied(put(a, talk + '/甲', 'old'));
     await denied(erase(b, peers + '/甲'));
-    const sent = await push(at(a, inbox), offer);
+    const sent = await append(a, inbox, offer);
     assert.deepEqual((await read(b, inbox))[sent.key!], offer);
     for (const db of [a, outside, watch, manager]) await denied(read(db, inbox));
     await denied(read(b, voice + 'inbox'));
@@ -792,8 +947,8 @@ test('狼人殺語音名單、本人發話、收件人信箱與清理', async ()
     await denied(put(a, inbox + '/m', { ...offer, forged: 1 }));
     await denied(put(a, voice + 'inbox/AbC/m', offer));
     await erase(b, inbox + '/' + sent.key);
-    await push(at(b, voice + 'inbox/甲'), { from: '乙', fs: 'b', ts: 'a', kind: 'answer', sdp: 'test' });
-    await push(at(watch, inbox), { from: '觀', fs: 'w', ts: 'b', kind: 'ice', cand: 'test' });
+    await append(b, voice + 'inbox/甲', { from: '乙', fs: 'b', ts: 'a', kind: 'answer', sdp: 'test' });
+    await append(watch, voice + 'inbox/甲', { from: '觀', fs: 'w', ts: 'b', kind: 'ice', cand: 'test' });
     for (const path of tracked) {
         await onDisconnect(at(a, path)).cancel();
         await erase(a, path);
@@ -878,6 +1033,18 @@ test('兩房同時計分時不能讓同一人的一次加分抵兩局', async ()
     }
 });
 
+test('戰績只按終局原因加記認輸或離線判負', async () => {
+    for (const reason of ['five', 'resign', 'abandon'] as const) {
+        await playing(finish(start(), 0, reason, 1200));
+        const valid = score(reason);
+        for (const field of ['surrenders', 'runaways']) {
+            const path = 'users/乙/' + field;
+            if (!(path in valid)) await denied(write(b, { ...valid, [path]: increment(1) }), reason + ' ' + field);
+        }
+        await write(b, valid);
+    }
+});
+
 test('戰績核對房種、棋局、終局、真人與雙方實際在座', async () => {
     await playing(ended());
     for (const [path, bad] of Object.entries({
@@ -925,6 +1092,16 @@ test('管理員僅能歸零戰績，清除遊戲須連同房間', async () => {
     await write(manager, clear);
     for (const k of collections) assert.equal(await admin('v2/' + k), null);
     assert.ok(await read(b, 'users/甲'));
+});
+
+test('管理員才能在房間已清空時逐一刪除整個集合', async () => {
+    await admin('v2/rooms', null);
+    for (const path of collections) {
+        if (path !== 'rooms') await admin('v2/' + path, { orphan: { old: 1 } });
+        for (const db of [a, fresh]) await denied(erase(db, path), path);
+        await erase(manager, path);
+        assert.equal(await admin('v2/' + path), null);
+    }
 });
 
 test('換局後可再次計分，前一局結果保留到刪房', async () => {
