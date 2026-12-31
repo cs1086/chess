@@ -203,6 +203,43 @@ async function match() {
     await btn(a.getByRole('dialog'),'離開').click();
     await btn(a,'建立房間').waitFor();
     console.log('雙人對決、旁觀權限、即時力道、犯規與自由球、玩家斷線重連、觀戰重載、球位一致、退場與再戰通過');
+    await c.close();
+    await removedOpponent(a,b);
+    await a.close();
+    await b.close();
+}
+
+async function removedOpponent(a,b) {
+    const host = 'rack' + run;
+    await btn(a,'撞球').click();
+    await btn(a.getByRole('dialog'),'建立房間').click();
+    await btn(b.getByRole('article').filter({hasText:host}),'加入房間').click();
+    await btn(b,'準備').click();
+    await btn(a,'開始遊戲').click();
+    await a.getByText('輪到你開球').waitFor();
+    await surface(b).waitFor();
+    const [id, room] = Object.entries(await ui.admin('v2/rooms')).find(([,r]) => r.hostId === host);
+    await a.drop();
+    await a.getByRole('heading',{name:'正在重新連線'}).waitFor();
+    await b.getByText('對方暫時離線',{exact:true}).waitFor();
+    const claim = btn(b,'對手已離開，申請獲勝');
+    assert.equal(await claim.count(),0);
+    await ui.admin('v2/members/' + id + '/' + host, null);
+    await a.restore();
+    await a.getByRole('dialog',{name:'連線狀態'}).waitFor({state:'hidden',timeout:20000});
+    await a.getByRole('heading',{name:'遊戲大廳'}).waitFor();
+    assert.equal(await ui.admin('v2/users/' + host + '/isOnline'), true);
+    await b.getByText('對方已離開',{exact:true}).waitFor();
+    await claim.waitFor();
+    await screen(b,'OpponentLeft');
+    await claim.click();
+    const result = b.getByRole('dialog');
+    await result.getByText('你贏了！').waitFor();
+    await result.getByText(/已離開，.*獲勝/).waitFor();
+    assert.equal(await ui.admin('v2/games/' + id + '/' + room.match.gameId + '/winner'),1);
+    await btn(result,'離開').click();
+    await btn(b,'建立房間').waitFor();
+    console.log('對手被移出後重新上線回到大廳，留下的玩家仍可申請獲勝');
 }
 try {
     await match();

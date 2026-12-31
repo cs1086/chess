@@ -6,7 +6,7 @@ import { useCatPeek } from '../../components/Common/catPeek';
 import { isMuted, setMuted, unlockAudio } from '../../utils/gameAudio';
 import { groupOf, onEight, type PoolState } from './game';
 import { canPlace, guide, H, R, W, type Ball, type Point } from './physics';
-import { disconnectGrace, readAim, type Action, type Aim } from './match';
+import { canClaimWin, readAim, type Action, type Aim } from './match';
 import { PoolTable, PoolBall } from './PoolTable';
 import { usePlayback } from './playback';
 import { poolBot, type Shot as BotShot } from './bot';
@@ -32,14 +32,14 @@ interface Props {
     userId?: string;
 }
 
-function Score({s, index, active, seat, balls, offline}: {
-    s: PoolState; index: number; active: boolean; seat: number; balls: Ball[]; offline: boolean;
+function Score({s, index, active, seat, balls, away}: {
+    s: PoolState; index: number; active: boolean; seat: number; balls: Ball[]; away: number;
 }) {
     const group = s.groups[index];
     const ids = balls.filter(b => group !== 'open' && groupOf(b.id) === group);
     const groupText = group === 'open' ? '未分色' : ids.every(b => b.down) ? '黑 8' : group === 'solid' ? '實色' : '花色';
     return <div className={'pool-score' + (active ? ' active' : '')}>
-        <div><b>{s.players[index].name}</b>{seat === index && <small>我</small>}<span>{offline ? '離線' : groupText}</span></div>
+        <div><b>{s.players[index].name}</b>{seat === index && <small>我</small>}<span>{away === Infinity ? '已離開' : away > 0 ? '離線' : groupText}</span></div>
         <div className="pool-rack" aria-label={group === 'open' ? '尚未分色' : '剩餘目標球'}>
             {group === 'open' ? Array.from({length:7},(_,i) => <i key={i}/>) :
                 ids.every(b => b.down) ? <PoolBall id={8}/> :
@@ -138,7 +138,7 @@ export function PoolView(props: Props) {
         </header>
         <div className="pool-hud">
             {[0,1].map(i => <Score key={i} s={s} balls={balls} index={i}
-                active={!ended && turn===i} seat={local ? -1 : seat} offline={!watching && i!==seat && away>0}/>)}
+                active={!ended && turn===i} seat={local ? -1 : seat} away={!watching && i!==seat ? away : 0}/>)}
             <div className="pool-turn" role="status"><small>{local ? '單機' : '8 號球'} · 第 {s.shot + (rolling || ended ? 0 : 1)} 桿</small>
                 <strong>{title}</strong>
             </div>
@@ -151,9 +151,12 @@ export function PoolView(props: Props) {
             remote={props.remote} preview={props.preview} rolling={rolling} watching={watching} busy={busy}
             hint={hint} shoot={aim => act({type:'shoot',shot:s.shot,aim})} />
         <div className="pool-meta">
-            <span>{watching ? '觀戰模式 · 僅觀看' : local === 'duo' ? '同機雙人 · 輪流操作' : local ? '單機練習' : away>0 ? '對方暫時離線' : '雙人對決'}</span>
-            {!watching && !local && !finished && (away >= disconnectGrace && Number.isFinite(away)
-                ? <button onClick={() => act({type:'claim'})}>對手離線超時，申請獲勝</button>
+            <span>{watching ? '觀戰模式 · 僅觀看' : local === 'duo' ? '同機雙人 · 輪流操作' : local ? '單機練習'
+                : away === Infinity ? '對方已離開' : away > 0 ? '對方暫時離線' : '雙人對決'}</span>
+            {!watching && !local && !finished && (canClaimWin(s.players[1 - seat]?.id, away)
+                ? <button onClick={() => act({type:'claim'})}>
+                    {away === Infinity ? '對手已離開，申請獲勝' : '對手離線超時，申請獲勝'}
+                </button>
                 : <button onClick={() => show('resign')}><Flag size={14}/>認輸</button>)}
         </div>
         {ended && !modal && <Modal title={watching || local === 'duo' ? s.players[s.winner!].name + ' 獲勝' :

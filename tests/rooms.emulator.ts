@@ -7,6 +7,8 @@ import { registerPlayer, resetStats } from '../src/firebase/accounts';
 import { commitBoardAction, recordBoardResult } from '../src/firebase/board';
 import { watchLobby, watchRestricted, type LobbyData } from '../src/firebase/subscriptions';
 import { setMatchStatus } from '../src/firebase/setMatchStatus';
+import { commitPoolAction } from '../src/firebase/gameSync';
+import { createPool } from '../src/games/pool/game';
 import {
     changeSettings, cleanRoom, clearGames, createRoom, joinRoom, kickPlayer, leaveRoom, resolveOverflow,
     returnToWaiting, sendMessage, startMatch, toggleReady,
@@ -430,4 +432,43 @@ test('對手主動離房後，原座位仍可供留下的玩家提交離線勝�
     const state = await commitBoardAction(a, '甲', r.activeGameId!, r.id, normalizeGomoku, s => claimAbandon(s, 0, 1400));
     assert.equal(state?.status, 'ended');
     await verifyScore(r.activeGameId!, 'abandon');
+});
+
+test('撞球只能對已離房的真人申請離房勝，對方回到大廳仍可判勝', async () => {
+    const waiting = await ready('pool');
+    const game = await startMatch(a, waiting, createPool(pair, 1), missed);
+    const claim = {
+        type: 'claim' as const, opponentId: '乙', shot: 0, since: Infinity, away: Infinity, isCurrent: () => true,
+    };
+    assert.equal(await commitPoolAction(a, game, '甲', claim, 0), false);
+    const active = await room(waiting.id);
+    assert.equal(active.status, 'playing');
+    await expire(active, '乙', 610);
+    assert.equal(await commitPoolAction(a, game, '甲', claim, 0), false);
+    await cleanRoom(c, await room(active.id), await read('users'), Date.now(), '丙');
+    assert.equal(await read('members/' + active.id + '/乙'), null);
+    await set(path(b, 'users/乙/isOnline'), true);
+    assert.equal(await read('users/乙/isOnline'), true);
+    assert.equal(await commitPoolAction(a, game, '甲', claim, 0), true);
+    const result = await read('games/' + game);
+    assert.equal(result.status, 'ended');
+    assert.equal(result.winner, 0);
+    assert.equal(result.message, '乙 已離開，甲 獲勝');
+    assert.equal((await room(active.id)).status, 'ended');
+});
+
+test('撞球暫時離線判勝須符合目前的離線時間和桿數', async () => {
+    const waiting = await ready('pool');
+    const game = await startMatch(a, waiting, createPool(pair), missed);
+    await expire(waiting, '乙', 65);
+    const since = await read('users/乙/lastOnline');
+    const claim = {
+        type: 'claim' as const, opponentId: '乙', shot: 0, since, away: 65000, isCurrent: () => true,
+    };
+    assert.equal(await commitPoolAction(a, game, '甲', { ...claim, since: since - 1 }, 0), false);
+    assert.equal(await commitPoolAction(a, game, '甲', { ...claim, shot: 1 }, 0), false);
+    assert.equal(await commitPoolAction(a, game, '甲', { ...claim, isCurrent: () => false }, 0), false);
+    assert.equal(await commitPoolAction(a, game, '甲', claim, 0), true);
+    assert.equal((await room(waiting.id)).status, 'ended');
+    assert.match(await read('games/' + game + '/message'), /離線超過一分鐘/);
 });

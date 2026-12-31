@@ -200,7 +200,7 @@ test('只有目前出桿者的同桿瞄準會還原，自由球無法覆蓋其�
     assert.equal(readAim(preview,free)?.placing,true);
 });
 
-test('觀眾不能出桿、申請獲勝或認輸，判勝只適用於真人對手離線滿一分鐘', () => {
+test('觀眾不能出桿、申請獲勝或認輸，真人對手離房或離線滿一分鐘才能判勝', () => {
     const s = start();
     const aim = {angle:0,power:.9,point:s.balls[0],placing:false};
     const shot = {type:'shoot' as const,shot:0,aim};
@@ -209,11 +209,16 @@ test('觀眾不能出桿、申請獲勝或認輸，判勝只適用於真人對�
     assert.equal(play(s,'watcher',{type:'claim'},now,70_000),null);
     assert.equal(play(s,'b',shot,now),null);
     assert.equal(play(s,'a',{...shot,aim:{...aim,placing:true}},now),null);
-    for (const age of [0,59_999,Infinity,NaN]) assert.equal(play(s,'a',{type:'claim'},now,age),null);
+    for (const age of [-Infinity,-1,0,59_999,NaN]) assert.equal(play(s,'a',{type:'claim'},now,age),null);
+    const left = play(s,'b',{type:'claim'},now,Infinity)!;
+    assert.equal(left.status,'ended');
+    assert.equal(left.winner,1);
+    assert.equal(left.message,'甲 已離開，乙 獲勝');
     const win = play(s,'a',{type:'claim'},now,60_000)!;
     assert.equal(win.status,'ended');
     assert.equal(win.winner,0);
+    assert.match(win.message,/離線超過一分鐘/);
     assert.equal(play(win,'b',{type:'claim'},now,90_000),null);
     const bot = createPool([seats[0],{id:'bot_1',name:'電腦'}]);
-    assert.equal(play(bot,'a',{type:'claim'},now,99_000),null);
+    for (const age of [99_000,Infinity]) assert.equal(play(bot,'a',{type:'claim'},now,age),null);
 });

@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { serverTimestamp } from 'firebase/database';
-import { transactGame, readPresence } from '../../firebase/gameSync';
+import { transactGame, commitPoolAction } from '../../firebase/gameSync';
 import { db } from '../../firebase/config';
 import type { UserMap } from '../../firebase/roomPresence';
-import { setMatchStatus } from '../../firebase/setMatchStatus';
-import { toFirebaseValue } from '../../utils/firebaseValue';
-import { createPool, normalizePool, type PoolState } from './game';
-import { disconnectGrace, play, type Action, type Aim } from './match';
+import { createPool, type PoolState } from './game';
+import { play, type Action, type Aim } from './match';
 import { PoolView } from './PoolView';
 
 interface PoolGameProps {
     state: PoolState;
     gameId: string;
-    roomId: string;
+    presentIds: string[];
     userId: string;
     hostId: string;
     spectating: boolean;
@@ -26,13 +23,15 @@ interface PoolGameProps {
     onBackToRoom: () => void;
 }
 
-export function PoolGame({state, gameId, roomId, userId, hostId, spectating, spectators, connected,
+export function PoolGame({state, gameId, presentIds, userId, hostId, spectating, spectators, connected,
     serverOffset, remote, presence, serverNow, onLeave, onBackToRoom}: PoolGameProps) {
     const seat = spectating ? -1 : state.players.findIndex(p => p.id === userId);
     const opponent = state.players[1 - seat];
-    const profile = opponent && !opponent.id.startsWith('bot_') ? presence?.[opponent.id] : undefined;
-    const since = profile?.isOnline === false && profile.lastOnline > 0 ? profile.lastOnline : 0;
-    const away = since ? Math.max(0, serverNow - since) : 0;
+    const human = opponent && !opponent.id.startsWith('bot_');
+    const left = human && !presentIds.includes(opponent.id);
+    const profile = human ? presence?.[opponent.id] : undefined;
+    const since = left ? Infinity : profile?.isOnline === false && profile.lastOnline > 0 ? profile.lastOnline : 0;
+    const away = left ? Infinity : since ? Math.max(0, serverNow - since) : 0;
     const offlineSince = useRef(0);
     useEffect(() => {
         offlineSince.current = connected ? since : 0;
@@ -52,31 +51,15 @@ export function PoolGame({state, gameId, roomId, userId, hostId, spectating, spe
     const send = useCallback(async (action: Action) => {
         if (!connected || seat < 0) return false;
         if (action.type === 'claim') {
-            if (!opponent || !since || away < disconnectGrace) return false;
-            const latest = await readPresence(db, opponent.id);
-            if (latest?.isOnline !== false || latest.lastOnline !== since || offlineSince.current !== since) return false;
+            if (!opponent) return false;
+            return commitPoolAction(db, gameId, userId, {
+                ...action, opponentId: opponent.id, shot: state.shot, since, away,
+                isCurrent: () => offlineSince.current === since,
+            }, serverOffset);
         }
         const actor = bot && action.type === 'shoot' ? state.players[state.turn].id : userId;
-        const result = await transactGame(db, gameId, raw => {
-            if (!raw) return raw;
-            if (raw.kind !== 'pool') return;
-            // 逾時判勝只適用於同一次離線，交易重試時不得套用過期的申請。
-            if (action.type === 'claim' && (offlineSince.current !== since || raw.shot !== state.shot)) return;
-            const current = normalizePool(raw);
-            const next = play(current, actor, action, Date.now() + serverOffset, away);
-            if (!next) return;
-            // 最後一桿一律使用資料庫時間，重連也不會重新開始播放。
-            if (action.type === 'shoot' && next.last) {
-                return toFirebaseValue({ ...next, last: {...next.last, at:serverTimestamp()} });
-            }
-            return toFirebaseValue(next);
-        }, {applyLocally:false});
-        if (!result.committed || !result.snapshot.exists()) return false;
-        if (result.snapshot.val().status === 'ended') {
-            await setMatchStatus(db, roomId, gameId, 'ended').catch(err => console.error('更新房間失敗',err));
-        }
-        return true;
-    }, [connected, gameId, roomId, serverOffset, state, userId, seat, away, bot, opponent, since]);
+        return commitPoolAction(db, gameId, actor, action, serverOffset);
+    }, [connected, gameId, serverOffset, state, userId, seat, away, bot, opponent, since]);
 
     return <PoolView gameId={gameId} userId={userId} state={state} seat={seat} connected={connected} spectators={spectators} offset={serverOffset}
         remote={remote} preview={preview} send={send} bot={bot} away={away} exit={onLeave} back={onBackToRoom} />;
