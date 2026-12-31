@@ -58,24 +58,21 @@ export function removalNotice(before: Room, after: Room | undefined, id: string)
 }
 
 export const collections = ['rooms', 'members', 'games', 'chat', 'secrets', 'knocks', 'voice', 'results'];
-export function removeRoom(id: string, individual?: string[]): Record<string, null> {
-    const patch = Object.fromEntries(collections.map(key => [key + '/' + id, null]));
-    if (individual) {
-        delete patch['members/' + id];
-        for (const key of individual) patch['members/' + id + '/' + key] = null;
-    }
+export function removeRoom(id: string, memberIds: string[]): Record<string, null> {
+    const patch = Object.fromEntries(collections.filter(key => key !== 'members').map(key => [key + '/' + id, null]));
+    for (const key of memberIds) patch['members/' + id + '/' + key] = null;
     return patch;
 }
 
 export function leavePatch(room: Room, id: string): Record<string, string | null> {
-    const others = sortedMembers(room.members).filter(([key]) => key !== id);
+    const members = Object.keys(room.members);
     const change: Record<string, string | null> = { ['members/' + room.id + '/' + id]: null };
     if (room.hostId === id && room.members[id]?.role === 'player') {
         const next = room.players.find(p => p.id !== id && p.isOnline)
             ?? room.players.find(p => p.id !== id);
-        if (!next) return removeRoom(room.id);
+        if (!next) return removeRoom(room.id, members);
         change['rooms/' + room.id + '/hostId'] = next.id;
-    } else if (!others.length) return removeRoom(room.id, [id]);
+    } else if (!members.some(key => key !== id)) return removeRoom(room.id, [id]);
     return change;
 }
 

@@ -1,4 +1,4 @@
-import { get, push, ref, serverTimestamp, set, update, type Database } from 'firebase/database';
+import { get, increment, push, ref, serverTimestamp, set, update, type Database } from 'firebase/database';
 import type { GameType, Member, Room } from '../types';
 import { hasOptions, resolveOptions, tableSizeOf } from '../games/options';
 import { boardModuleFor } from '../games/registry';
@@ -68,14 +68,17 @@ async function readRoom(db: Database, r: string, withPresence = false) {
 
 export async function leaveRoom(db: Database, room: Room, me: string, missed: () => void) {
     await confirmBoardResult(db, room, me, missed);
-    try { await write(db, leavePatch(room, me)); }
-    catch (error) {
-        if (!denied(error)) throw error;
-        // 原本要接手的人可能也剛離開。依最新名單重選房主或刪房，只重試一次。
-        const current = await readRoom(db, room.id, true);
-        if (!current || !Object.hasOwn(current.members, me)) return;
-        if (current.activeGameId !== room.activeGameId) await confirmBoardResult(db, current, me, missed);
-        await write(db, leavePatch(current, me));
+    for (let attempt = 0; ; attempt++) {
+        try { await write(db, leavePatch(room, me)); return; }
+        catch (error) {
+            if (!denied(error) || attempt >= 4) throw error;
+            // 有大廳訂閱時 get 會讀快取。等入座或離房的通知抵達，再重選房主或關房。
+            await new Promise(resolve => setTimeout(resolve, 60 * (attempt + 1)));
+            const current = await readRoom(db, room.id, true);
+            if (!current || !Object.hasOwn(current.members, me)) return;
+            if (current.activeGameId !== room.activeGameId) await confirmBoardResult(db, current, me, missed);
+            room = current;
+        }
     }
 }
 
@@ -188,5 +191,5 @@ export async function cleanRoom(db: Database, room: Room, users: UserMap, now: n
 }
 
 export function clearGames(db: Database) {
-    return write(db, Object.fromEntries(collections.map(key => [key, null])));
+    return write(db, { ...Object.fromEntries(collections.map(key => [key, null])), clearRev: increment(1) });
 }

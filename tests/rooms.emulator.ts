@@ -226,6 +226,95 @@ test('交棒、離線接手、多個瀏覽器整理、只剩觀戰者與最後�
     for (const key of collections) assert.equal(await read(key + '/' + r.id), null);
 });
 
+for (const watcher of [false, true]) {
+    test((watcher ? '觀戰者剛入座' : '新玩家剛加入') + '，訂閱大廳的房主用舊名單離開仍交棒並保留聊天', async t => {
+        const id = await createRoom(a, '甲', 'gomoku', '', true);
+        if (watcher) await joinRoom(b, await room(id), '乙', '', true);
+        let lobby: LobbyData | undefined;
+        const feed = watchLobby(a, '甲', next => { lobby = next; }, assert.fail, assert.fail);
+        t.after(feed.close);
+        await waitFor(() => lobby?.current?.id === id, '未取得房主的名單');
+        const seen = lobby!.current!;
+        assert.equal(seen.members.乙?.role, watcher ? 'watch' : undefined);
+        await sendMessage(a, seen, '甲', '交棒');
+        const chat = await read('chat/' + id);
+        if (watcher) await delay(30);
+        await feed.confirm(async () => {
+            await joinRoom(b, seen, '乙');
+            const entry = await read('members/' + id + '/乙');
+            assert.equal(entry.role, 'player');
+            await leaveRoom(a, seen, '甲', missed);
+            const handed = await room(id);
+            assert.equal(handed.hostId, '乙');
+            assert.deepEqual(handed.members, { 乙: entry });
+            assert.deepEqual(handed.players.map(p => p.id), ['乙']);
+            assert.deepEqual(await read('chat/' + id), chat);
+        }, id);
+        await waitFor(() => lobby?.current === null, '房主未回大廳');
+    });
+}
+
+for (const ended of [false, true]) {
+    test((ended ? '牌局已結束' : '等待中') + '只剩房主和觀戰者，房主離開清除八個集合', async () => {
+        const id = await createRoom(a, '甲', 'gomoku', '123', true);
+        const waiting = await room(id);
+        await joinRoom(c, waiting, '丙', '123', true);
+        await sendMessage(c, waiting, '丙', '觀戰');
+        if (ended) {
+            await joinRoom(b, waiting, '乙', '123');
+            await toggleReady(b, await room(id), '乙');
+            const game = await startMatch(a, await room(id), initial(), missed);
+            await commitBoardAction(b, '乙', game, id, normalizeGomoku, s => resign(s, 1, 1200));
+            await verifyScore(game, 'resign');
+            await admin('v2/voice/' + game, { peers: { 甲: { session: 'old' } } });
+            await leaveRoom(b, await room(id), '乙', missed);
+        }
+        const last = await room(id);
+        assert.equal(last.status, ended ? 'ended' : 'waiting');
+        assert.deepEqual(last.spectators.map(p => p.id), ['丙']);
+        await leaveRoom(a, last, '甲', missed);
+        for (const key of collections) assert.equal(await read(key + '/' + id), null, key);
+    });
+}
+
+test('管理員按舊名單清理時已有新玩家，整筆保留，更新後只移除逾時者', async () => {
+    const id = await createRoom(a, '甲', 'gomoku', '', true);
+    await expire(await room(id), '甲', 75);
+    const stale = await room(id);
+    const users = await read('users');
+    await joinRoom(b, stale, '乙');
+    const before = await room(id);
+    assert.equal(before.members.乙.role, 'player');
+    await cleanRoom(manager, stale, users, Date.now(), 'mouse530');
+    const kept = await room(id);
+    assert.deepEqual(kept.members, before.members);
+    assert.equal(kept.hostId, '甲');
+    await cleanRoom(manager, kept, await read('users'), Date.now(), 'mouse530');
+    const remaining = await room(id);
+    assert.deepEqual(remaining.members, { 乙: before.members.乙 });
+    await cleanRoom(b, remaining, await read('users'), Date.now(), '乙');
+    assert.equal((await room(id)).hostId, '乙');
+});
+
+test('房主與三位觀戰者同時離房，最多再整理一次就清空八個集合', async () => {
+    const id = await createRoom(a, '甲', 'gomoku', '', true);
+    const waiting = await room(id);
+    const watchers = [[b, '乙'], [c, '丙'], [d, '丁']] as const;
+    for (const [db, me] of watchers) await joinRoom(db, waiting, me, '', true);
+    await admin('v2/rooms/' + id + '/createdAt', Date.now() - 70000);
+    await sendMessage(a, waiting, '甲', '離房');
+    const seen = await room(id);
+    assert.equal(seen.spectators.length, 3);
+    await Promise.all([
+        ...watchers.map(([db, me]) => leaveRoom(db, seen, me, missed)),
+        leaveRoom(a, seen, '甲', missed),
+    ]);
+    if (await read('rooms/' + id)) {
+        await cleanRoom(manager, await room(id), await read('users'), Date.now(), 'mouse530');
+    }
+    for (const key of collections) assert.equal(await read(key + '/' + id), null, key);
+});
+
 test('房主與接手玩家同時離房，旁人整理一次後八個集合都清空', async () => {
     const r = await ready();
     await admin('v2/rooms/' + r.id + '/createdAt', Date.now() - 70000);

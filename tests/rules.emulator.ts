@@ -330,7 +330,11 @@ function create(gameType: GameType = 'gomoku', password = ''): Patch {
         'members/new/甲': join(), ...(password ? { 'secrets/new': password } : {}),
     };
 }
-const sweep = (id: string) => Object.fromEntries(collections.map(k => [k + '/' + id, null]));
+function sweep(id: string, ...members: string[]): Patch {
+    const paths = collections.filter(k => k !== 'members').map(k => k + '/' + id);
+    paths.push(...members.map(member => 'members/' + id + '/' + member));
+    return Object.fromEntries(paths.map(path => [path, null]));
+}
 const knock = (guess: string) => ({ guess, at: now() });
 
 test('大廳訂閱、建房、加入與超額轉觀戰', async () => {
@@ -344,7 +348,7 @@ test('大廳訂閱、建房、加入與超額轉觀戰', async () => {
     await erase(extra, 'members/new/候');
     await erase(watch, 'members/new/觀');
     await erase(b, 'members/new/乙');
-    await write(a, sweep('new'));
+    await write(a, sweep('new', '甲'));
     assert.equal(await read(b, 'rooms/new'), null);
 });
 
@@ -406,7 +410,8 @@ test('密碼和猜測各接受 1 到 64 字', async () => {
     await denied(put(b, path, knock('')));
     await put(b, path, knock(longest));
     await put(b, 'members/new/乙', join());
-    await write(a, sweep('new'));
+    await erase(b, 'members/new/乙');
+    await write(a, sweep('new', '甲'));
     await write(a, create('gomoku', 'x'));
     await put(b, path, knock('x'));
     await put(b, 'members/new/乙', join());
@@ -439,7 +444,8 @@ test('密碼與猜測保密，猜測分次、限速，離房再加入', async ()
     await put(b, entry, join('watch'));
     await delay(25);
     await put(b, entry, join());
-    await write(a, sweep('new'));
+    await erase(b, entry);
+    await write(a, sweep('new', '甲'));
 });
 
 test('準備、改設定、拒絕觀戰與請出', async () => {
@@ -520,10 +526,53 @@ test('交棒、主動離開及房主離線接手', async () => {
     assert.equal(await read(outside, path), '甲');
 });
 
+test('最後一房仍有成員時，房主、管理員和旁人都不能直接刪房或整份刪名單', async () => {
+    for (const db of [a, manager, outside]) {
+        await denied(erase(db, room));
+        await denied(erase(db, 'members/r'));
+        await denied(write(db, { [room]: null, 'members/r': null }));
+        await denied(write(db, sweep('r', '甲', '觀')));
+    }
+    assert.deepEqual(await read(a, 'members/r'), fixture().members.r);
+    assert.equal(await read(a, room + '/hostId'), '甲');
+});
+
+for (const state of ['等待中', '對局中', '已結束']) {
+    test(state + '關房須逐人移除房主與觀戰者，保留房間時仍按原身分授權', async () => {
+        await admin('v2/members/r', { 甲: person(), 乙: person('watch'), 觀: person('watch') });
+        const close = sweep('r', '甲', '乙', '觀');
+        // 房主準備關房後，乙先入座。刪除名單會剛好清空，仍須逐人核對座位。
+        await put(b, 'members/r/乙', join());
+        if (state !== '等待中') {
+            await admin('v2/' + round, state === '已結束' ? { ...match, ended: 'g' } : match);
+            await admin('v2/' + game, state === '已結束' ? ended() : start());
+            await denied(erase(a, 'members/r/觀'));
+            await denied(erase(a, 'members/r/乙'));
+        }
+        const before = await read(a, 'members/r');
+        await denied(write(a, close));
+        assert.deepEqual(await read(a, 'members/r'), before);
+        assert.equal(await read(a, room + '/hostId'), '甲');
+        await erase(b, 'members/r/乙');
+        await put(b, 'members/r/乙', join('watch'));
+        await write(a, close);
+        for (const key of collections) assert.equal(await admin('v2/' + key + '/r'), null, key);
+    });
+}
+
+test('對局中未取得座位的玩家只能由房主在關房時一併移除', async () => {
+    await playing();
+    await erase(b, 'members/r/乙');
+    await denied(erase(a, 'members/r/候'));
+    await write(a, sweep('r', '甲', '觀', '候'));
+    assert.equal(await read(a, room), null);
+    assert.equal(await read(a, 'members/r'), null);
+});
+
 test('刪房與名單不可互相授權，離線整理逐人判斷', async () => {
     await denied(erase(b, room));
     await denied(erase(outside, 'members/r'));
-    await denied(write(outside, sweep('r')));
+    await denied(write(outside, { ...sweep('r'), 'members/r': null }));
     await denied(write(b, { [room]: null, 'members/r': null }));
     await denied(erase(a, 'members/r'));
     await denied(erase(b, 'members/r/甲'));
@@ -535,8 +584,7 @@ test('刪房與名單不可互相授權，離線整理逐人判斷', async () =>
     await erase(outside, 'members/r/乙');
     await stale('甲', 75000);
     await admin('v2/users/候', null);
-    const removeAll: Patch = { ...sweep('r'), 'members/r/甲': null, 'members/r/候': null, 'members/r/觀': null };
-    delete removeAll['members/r'];
+    const removeAll = sweep('r', '甲', '候', '觀');
     await denied(write(outside, removeAll));
     await stale('觀', 75000);
     await write(outside, removeAll);
@@ -592,7 +640,8 @@ test('房內聊天只新增本人內容，孤兒聊天不可讀', async () => {
     await denied(set(added, message));
     await denied(remove(added));
     await denied(erase(a, path));
-    await erase(a, room);
+    await denied(erase(a, room));
+    await admin('v2/' + room, null); // 預置孤兒資料，保留名單以單獨驗證房間存在的條件。
     await denied(read(b, path));
     await erase(outside, path);
     await erase(outside, 'members/r');
@@ -1134,11 +1183,16 @@ test('管理員僅能歸零戰績，清除遊戲須連同房間', async () => {
     const clear = Object.fromEntries(collections.map(k => [k, null]));
     for (const path of collections) {
         await denied(erase(a, path), path);
-        if (path !== 'rooms') await denied(erase(manager, path), path);
+        await denied(erase(manager, path), path);
     }
     await denied(write(a, clear));
-    await write(manager, clear);
+    await denied(write(manager, clear));
+    await denied(write(a, { ...clear, clearRev: increment(1) }));
+    await denied(write(manager, { rooms: null, members: null, clearRev: increment(1) }));
+    await denied(write(manager, { ...clear, clearRev: 2 }));
+    await write(manager, { ...clear, clearRev: increment(1) });
     for (const k of collections) assert.equal(await admin('v2/' + k), null);
+    assert.equal(await admin('v2/clearRev'), 1);
     assert.ok(await read(b, 'users/甲'));
 });
 
@@ -1165,7 +1219,8 @@ test('換局後可再次計分，前一局結果保留到刪房', async () => {
     assert.deepEqual(await read(b, 'users/乙/last'), { room: 'r', game: 'second' });
     await denied(write(a, score()));
     assert.deepEqual(Object.keys(await admin('v2/results/r')).sort(), ['g', 'second']);
-    await write(a, sweep('r'));
+    await erase(b, 'members/r/乙');
+    await write(a, sweep('r', '甲', '候', '觀'));
     assert.equal(await admin('v2/results/r'), null);
 });
 
@@ -1176,7 +1231,8 @@ test('非當局的牌局可清理，房間消失後不再開放語音或手牌',
     await denied(put(a, 'games/r/old/state/rev', 2));
     await erase(outside, 'games/r/old');
     await put(b, voice + 'peers/乙', peer('b'));
-    await erase(a, room);
+    await denied(erase(a, room));
+    await admin('v2/' + room, null); // 保留名單與當局，確認房間消失後兩者都失去讀權。
     await denied(read(watch, game));
     await denied(read(b, voice + 'peers'));
     await erase(outside, 'voice/r');

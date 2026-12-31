@@ -63,9 +63,17 @@ function offlineFor(id: string, ms: number | string) {
     return `(!${user}.exists() || (${expired}))`;
 }
 
-// 管理員清除遊戲時必須一起清空房間。單房名單的刪除條件另見 members。
-const clearRooms = all(hasId, isAdmin, deleting);
-const clearCollection = all(clearRooms, "!newData.parent().child('rooms').exists()");
+// 上層的 .write 也會授權子路徑。只剩最後一房時，用同次遞增的序號區分手動清除與單房整理。
+const roomData = ['members', 'secrets', 'knocks', 'chat', 'games', 'voice', 'results'];
+const clearRev = {
+    '.write': all(
+        hasId, isAdmin, 'newData.val() === (data.exists() ? data.val() + 1 : 1)',
+        ...['rooms', ...roomData].map(path => `!newData.parent().child('${path}').exists()`),
+    ),
+};
+const clearCollection = all(hasId, isAdmin, deleting, "!newData.parent().child('rooms').exists()");
+const clearRooms = all(clearCollection,
+    "(!root.child('v2/rooms').exists() || newData.parent().child('clearRev').val() !== root.child('v2/clearRev').val())");
 const clearRoomData = all(hasId, deleting, `!${roomAfter(2)}.exists()`);
 const clearOldGame = all(deleting, `${nextGame} !== $g`);
 
@@ -152,8 +160,7 @@ const users = {
 };
 
 // 房號不能沿用前一個房間的名單、聊天或計分紀錄。
-const noRoomData = ['members', 'secrets', 'knocks', 'chat', 'games', 'voice', 'results']
-    .map(path => `!root.child('v2/${path}').child($r).exists()`);
+const noRoomData = roomData.map(path => `!root.child('v2/${path}').child($r).exists()`);
 const createRoom = all(
     createOnly, `$r.matches(/^${key}$/)`, `newData.child('hostId').val() === ${me}`,
     `${membersAfter(2)}.child(${me}).child('role').val() === 'player'`, ...noRoomData,
@@ -161,7 +168,7 @@ const createRoom = all(
     "newData.child('rev').val() === 0",
     `newData.child('locked').val() === ${v2After(2)}.child('secrets').child($r).exists()`,
 );
-const deleteRoom = all('data.exists()', deleting, `((${isHost}) || ${isAdmin} || !${membersAfter(2)}.exists())`);
+const deleteRoom = all('data.exists()', deleting, `!${membersAfter(2)}.exists()`);
 const takeOver = all(
     `newData.val() === ${me}`, `${profile(me)}.child('isOnline').val() === true`,
     `(${role(hostId)} !== 'player' || ${offlineFor(hostId, 20000)})`,
@@ -267,8 +274,12 @@ const joinRoom = all(
     `(data.exists() || !${room}.exists() || ${room}.child('locked').val() === false || (${passwordMatches}))`,
 );
 const awayLimit = `(data.child('role').val() === 'watch' || ${waiting} ? 60000 : 600000)`;
+// 關房時不能沿用等待室的請出權。開局後搶位未成的 player 也可能還沒轉為觀戰。
+const closingAsHost = all(isHost, `!${roomAfter(3)}.exists()`);
+const unseated = `(data.child('role').val() === 'watch' || (${room}.hasChild('match') && !(${hasSeat('$id')})))`;
+const kickOrExpired = `((${isHost} && ${waiting}) || ${offlineFor('$id', awayLimit)})`;
 const removeMember = all(
-    deleting, 'data.exists()', `($id === ${me} || (${isHost} && ${waiting}) || ${offlineFor('$id', awayLimit)})`,
+    deleting, 'data.exists()', `($id === ${me} || (${closingAsHost} ? ${unseated} : ${kickOrExpired}))`,
 );
 const playerRole = all(
     "newData.child('role').val() === 'player'",
@@ -282,10 +293,10 @@ const sameTime = "newData.child('at').val() === data.child('at').val()";
 const newTime = "newData.child('at').val() === now && newData.child('at').val() !== data.child('at').val()";
 const roomMembers = {
     '.read': hasId,
-    '.write': clearCollection,
+    '.write': clearRooms,
     $r: {
-        // 刪房要看寫入後名單，清理整份名單則看寫入前的房間，避免兩者互相授權。
-        '.write': all(hasId, deleting, `(!${room}.exists() || (!${roomAfter(2)}.exists() && ((${isHost}) || ${isAdmin})))`),
+        // 只有寫入前房間就不存在時，才能整份清理殘留名單。
+        '.write': all(hasId, deleting, `!${room}.exists()`),
         $id: {
             '.write': all(hasId, `((${joinRoom}) || (${removeMember}))`),
             '.validate': all(
@@ -539,7 +550,7 @@ const results = {
     },
 };
 
-const v2 = { accounts, names, users, rooms, members: roomMembers, secrets, knocks, chat, games, voice, results };
+const v2 = { accounts, names, users, rooms, members: roomMembers, secrets, knocks, chat, games, voice, results, clearRev };
 
 // 版本取自不含 version 的規則全文，避免把版本本身算進去。這個路徑不存資料。
 function serialize(paths: object) {

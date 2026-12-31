@@ -133,6 +133,18 @@ test('房主離開交棒，觀戰者只移除自己，最後一人同時刪房',
     assert.equal(patch['rooms/r'], null);
 });
 
+test('房主關房逐一移除自己、觀戰者與開局後沒有座位的玩家', () => {
+    const present = { A: members.A, D: members.D };
+    const [lobby] = composeRooms({ r: waiting }, { r: present }, users);
+    const [active] = composeRooms({ r: playing }, { r: { ...present, B: members.B } }, users);
+    const patch = {
+        'rooms/r': null, 'members/r/A': null, 'members/r/D': null, 'games/r': null,
+        'chat/r': null, 'secrets/r': null, 'knocks/r': null, 'voice/r': null, 'results/r': null,
+    };
+    assert.deepEqual(leavePatch(lobby, 'A'), patch);
+    assert.deepEqual(leavePatch(active, 'A'), { ...patch, 'members/r/B': null });
+});
+
 test('離線接手只能填自己，依順位延後。新房與尚在線的玩家不能提早清理', () => {
     const r = room({ ...waiting, maxPlayers: 3 });
     const away = { ...users, A: offline };
