@@ -1,4 +1,4 @@
-import { onDisconnect, onValue, ref, runTransaction, serverTimestamp, type Database } from 'firebase/database';
+import { goOffline, onDisconnect, onValue, ref, runTransaction, serverTimestamp, type Database } from 'firebase/database';
 import type { UserProfile } from '../types';
 
 interface PresenceCallbacks {
@@ -11,9 +11,9 @@ interface PresenceCallbacks {
 
 export async function settle(work: Promise<unknown>) {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, 1500); });
-    try { await Promise.race([work, timeout]); }
-    catch { await timeout; }
+    const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 1500); });
+    try { return await Promise.race([work.then(() => true), timeout]); }
+    catch { return await timeout; }
     finally { clearTimeout(timer); }
 }
 
@@ -112,15 +112,18 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         },
         async logout() {
             signingOut = true;
-            if (!connected) return settle(onDisconnect(userRef).cancel());
+            if (!connected) return;
             // 上線交易可能還在等確認。同一路徑的離線交易會排在它之後，只更新自己的工作階段。
-            await settle(runTransaction(userRef, profile => {
+            const confirmed = await settle(runTransaction(userRef, profile => {
                 // 上線交易結束後，新的監聽可能還沒拿到資料。先讓伺服器核對空值。
                 if (!profile) return null;
                 if (profile.sessionId !== sessionId) return;
                 return { ...profile, isOnline: false, lastOnline: serverTimestamp() };
             }, { applyLocally: false }));
-            await settle(onDisconnect(userRef).cancel());
+            // 只有寫入成功或已確認是別的工作階段，才取消登記。
+            // 交易失敗或逾時時，趁身分還有效先斷線，讓伺服器執行登記。
+            if (confirmed) await settle(onDisconnect(userRef).cancel());
+            else goOffline(db);
         },
     };
 }
