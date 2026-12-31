@@ -61,7 +61,7 @@ interface GameSnapshot {
 
 export const useFirebase = (userId: string) => {
     const isAdmin = userId === ADMIN_ID;
-    const { connected, user, serverOffset, loginError, logout: signOut } = usePlayerPresence(userId, isAdmin);
+    const { connected, user, serverOffset, loginError, logout: endPresence } = usePlayerPresence(userId, isAdmin);
     const [readError, setReadError] = useState<string | null>(null);
     const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
     const [chat, setChat] = useState<{ room: string; messages: ChatMessage[] }>();
@@ -494,7 +494,7 @@ export const useFirebase = (userId: string) => {
             if (currentRoom && feed.current) {
                 await settle(feed.current.confirm(() => actions.leaveRoom(db, currentRoom, userId, missedScore), currentRoom.id));
             }
-            await signOut();
+            await endPresence();
         },
         leaveSpectating,
         leaveBigTwoMatch,

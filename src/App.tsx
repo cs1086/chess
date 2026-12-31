@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
-import { db, handleLogoutRequests, observeLogin, requestLogout } from './firebase/config';
+import { accountLogout, db, observeLogin } from './firebase/config';
 import { accountId, denied } from './firebase/accounts';
 import { useFirebase, SESSION_KICKED_KEY } from './hooks/useFirebase';
 import { useDatabaseHealth } from './hooks/useDatabaseHealth';
@@ -58,7 +58,7 @@ function Account({uid, onPractice}: {uid: string; onPractice: () => void}) {
   const [id, setId] = useState<string | null>();
   const [problem, setProblem] = useState<'paused' | 'network'>();
   const disabled = useDatabaseHealth(id !== undefined);
-  const signOut = () => requestLogout(uid);
+  const [logout] = useState(() => accountLogout(uid));
   useEffect(() => {
     let active = true;
     let timer: number;
@@ -80,27 +80,26 @@ function Account({uid, onPractice}: {uid: string; onPractice: () => void}) {
   }, [uid]);
   if (id === undefined) {
     const paused = disabled || problem === 'paused';
-    return <Connection unavailable={paused} onLogout={signOut} onPractice={onPractice}
+    return <Connection unavailable={paused} onLogout={logout.requestLogout} onPractice={onPractice}
       error={paused ? '留在此頁會自動重試，也可以先玩單機撞球。' : problem ? '暫時無法取得帳號，正在重試。' : null}/>;
   }
-  if (!id) return <Auth uid={uid} onRegistered={setId} onPractice={onPractice}/>;
+  if (!id) return <Auth uid={uid} onRegistered={setId} onLogout={logout.requestLogout} onPractice={onPractice}/>;
   if (sessionStorage.getItem(SESSION_KICKED_KEY) === id) {
     return <SessionKicked userId={id} onResume={() => {
       sessionStorage.removeItem(SESSION_KICKED_KEY);
       location.reload();
-    }} onLogout={signOut} />;
+    }} onLogout={logout.requestLogout} />;
   }
-  return <Player id={id} uid={uid} onPractice={onPractice}/>;
+  return <Player id={id} logout={logout} onPractice={onPractice}/>;
 }
 
-function Player({id, uid, onPractice}: {id: string; uid: string; onPractice: () => void}) {
+function Player({id, logout, onPractice}: {id: string; logout: ReturnType<typeof accountLogout>; onPractice: () => void}) {
   const session = useFirebase(id);
-  const { user, connected, roomsLoaded, loginError, notice, currentRoom, leaderboard, logout } = session;
+  const { user, connected, roomsLoaded, loginError, notice, currentRoom, leaderboard } = session;
   const disabled = useDatabaseHealth(connected);
-  const leaveAndSignOut = useEffectEvent(() => logout());
-  useEffect(() => handleLogoutRequests(uid, () => leaveAndSignOut()), [uid]);
-
-  const exit = user || typeof BroadcastChannel === 'undefined' ? logout : () => requestLogout(uid);
+  const leave = useEffectEvent(() => session.logout());
+  useEffect(() => logout.handleLogoutRequests(() => leave()), [logout]);
+  const exit = logout.requestLogout;
   if (disabled) return <Connection unavailable error="線上對戰資料庫已停用，需由管理員重新啟用。留在此頁會自動重試，也可以先玩單機撞球。" onLogout={exit} onPractice={onPractice} />;
   if (!user || !roomsLoaded) return <Connection error={loginError ?? (connected === false ? '暫時無法連上伺服器，系統會繼續嘗試連線。' : null)}
     onLogout={exit} onPractice={connected === false ? onPractice : undefined} />;
@@ -117,10 +116,10 @@ function Player({id, uid, onPractice}: {id: string; uid: string; onPractice: () 
         : <Lobby user={user} rooms={session.lobbyRooms} leaderboard={leaderboard}
             onCreateRoom={session.createRoom} onJoinRoom={session.joinRoom}
             onClearGames={session.clearGames}
-            onClearStats={session.clearStats} onLogout={logout} isAdmin={session.isAdmin} />}
+            onClearStats={session.clearStats} onLogout={exit} isAdmin={session.isAdmin} />}
     </div>
     {notice && <Toast key={notice.id} text={notice.text} onDone={session.clearNotice} />}
-    {blocked && <Connection reconnecting error={loginError} onLogout={logout} />}
+    {blocked && <Connection reconnecting error={loginError} onLogout={exit} />}
   </>;
 }
 

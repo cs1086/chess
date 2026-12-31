@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bot, Radio, UserRound, UsersRound } from 'lucide-react';
 import { embeddedBrowser, externalLink, loginProblem } from '../../firebase/browser';
-import { login, requestLogout, db } from '../../firebase/config';
+import { login, db } from '../../firebase/config';
 import { denied, registerPlayer } from '../../firebase/accounts';
 import { ClubHeader, GameShelf } from '../Common/Club';
 
-export function Auth({ onPractice, uid, onRegistered }: {
-    onPractice: () => void; uid?: string; onRegistered?: (id: string) => void;
+export function Auth({ onPractice, uid, onRegistered, onLogout }: {
+    onPractice: () => void; uid?: string; onRegistered?: (id: string) => void; onLogout?: () => void;
 }) {
     const [id, setId] = useState('');
     const [error, setError] = useState('');
@@ -70,7 +70,7 @@ export function Auth({ onPractice, uid, onRegistered }: {
                                 onChange={e => {setId(e.target.value); setError('');}} />
                         </div>
                         <button className="btn gold" disabled={busy}>進入大廳<ArrowRight size={20}/></button>
-                        <button type="button" className="btn" onClick={() => requestLogout(uid)}>登出並切換 Google 帳號</button>
+                        <button type="button" className="btn" onClick={onLogout}>登出並切換 Google 帳號</button>
                     </> : <>
                         <p>其他玩家看不到你的 Google 名稱和信箱。</p>
                         {app ? <>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { watchPlayer } from '../firebase/presenceSession';
-import { db, logout as signOut } from '../firebase/config';
+import { db } from '../firebase/config';
 import type { UserProfile } from '../types';
 
 export const SESSION_KICKED_KEY = 'chess_session_kicked';
@@ -29,10 +29,7 @@ export function usePlayerPresence(id: string | null, isAdmin: boolean) {
         };
     }, [id, sessionId, isAdmin]);
 
-    const logout = async () => {
-        await session.current?.logout();
-        await signOut();
-    };
+    const logout = async () => { await session.current?.logout(); };
 
     return { user, connected, loginError, logout, serverOffset };
 }

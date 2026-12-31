@@ -5,6 +5,7 @@ import { test, before, after, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectDatabaseEmulator, getDatabase, goOffline, goOnline, onValue, ref, type Database } from 'firebase/database';
+import { coordinateLogout } from '../src/firebase/logout.ts';
 import { emulator, port } from './emulator.mjs';
 import { watchPlayer } from '../src/firebase/presenceSession.ts';
 import { accountId, denied, registerPlayer } from '../src/firebase/accounts.ts';
@@ -216,3 +217,56 @@ test('上線確認延遲時登出，保留斷線登記並在撤掉身分前關�
     await waitFor(() => connected, '登出後無法重新連線');
     assert.equal(await admin(path + '/isOnline'), false);
 });
+
+// 模擬同一瀏覽器的 Google 登出，連線保留，只撤掉各分頁的登入身分。
+function removeAuth(db: Database) {
+    const sdk = db as unknown as { _repoInternal: { server_: { refreshAuthToken(token: null): void } } };
+    sdk._repoInternal.server_.refreshAuthToken(null);
+}
+
+for (const sameBrowser of [true, false]) {
+    test(sameBrowser ? '管理員從舊分頁登出，等兩頁都收尾才撤掉身分' : '管理員從舊分頁登出，另一台裝置的工作階段維持在線上', async t => {
+        const uid = sameBrowser ? 'tabs' : 'devices';
+        const id = sameBrowser ? '同瀏覽器' : '另一台';
+        const first = client(uid), second = client(uid);
+        await registerPlayer(first, uid, id);
+        const listen = (db: Database, sessionId: string) => {
+            let current: string | undefined;
+            const session = watchPlayer(db, id, sessionId, true, {
+                setUser(profile) { current = profile.sessionId; },
+                setConnected() {},
+                setServerOffset() {},
+                setLoginError(error) { if (error) assert.fail(error); },
+                onKicked() { assert.fail('管理員不應被請出'); },
+            });
+            t.after(session.close);
+            return { session, current: () => current };
+        };
+        const old = listen(first, 'older');
+        await waitFor(() => old.current() === 'older', '舊分頁未上線');
+        const active = listen(second, 'active');
+        await waitFor(() => old.current() === 'active' && active.current() === 'active', '新分頁未接手');
+        let signOuts = 0;
+        const channel = crypto.randomUUID();
+        const source = coordinateLogout(channel, async () => {
+            signOuts++;
+            removeAuth(first);
+            if (sameBrowser) removeAuth(second);
+        });
+        const other = coordinateLogout(sameBrowser ? channel : crypto.randomUUID(), async () => {
+            assert.fail('登出應由發起的分頁執行');
+        });
+        t.after(source.handleLogoutRequests(old.session.logout));
+        t.after(other.handleLogoutRequests(async () => {
+            await delay(450); // 模擬使用中的分頁需要先離開房間。
+            await active.session.logout();
+        }));
+        await source.requestLogout();
+        assert.equal(signOuts, 1);
+        const profile = await admin('v2/users/' + id);
+        assert.equal(profile.isOnline, !sameBrowser);
+        assert.equal(profile.sessionId, 'active');
+        await delay(300);
+        assert.equal(await admin('v2/users/' + id + '/isOnline'), !sameBrowser);
+    });
+}

@@ -4,6 +4,7 @@ import {
     onAuthStateChanged, signInWithPopup, signOut,
 } from 'firebase/auth';
 import { connectDatabaseEmulator, getDatabase } from 'firebase/database';
+import { coordinateLogout } from './logout';
 
 // 開發時明確指定本機模擬器，使用獨立的 demo 專案，不沿用正式環境設定。
 const port = import.meta.env.DEV && import.meta.env.VITE_DB_EMULATOR_PORT;
@@ -56,61 +57,17 @@ export function login() {
     return signInWithPopup(auth!, provider);
 }
 
-export function logout() {
-    if (import.meta.env.DEV && port) {
-        localStorage.removeItem(testKey);
-        location.reload();
-        return Promise.resolve();
-    }
-    return signOut(auth!);
-}
-
-// 同源其他網站也共用瀏覽器儲存空間，只有同一個專案、同一個帳號的分頁收得到。
-const channelName = (uid: string) => 'chess.logout.' + app.options.projectId + '.' + uid;
-
-export function handleLogoutRequests(uid: string, leaveAndSignOut: () => Promise<void>) {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel(channelName(uid));
-    let active = true;
-    channel.onmessage = async ({ data }) => {
-        if (typeof data?.request !== 'string') return;
-        const id = data.request;
-        channel.postMessage({ started: id });
-        try {
-            await leaveAndSignOut();
-            if (active) channel.postMessage({ finished: id });
-        } catch {
-            // 由發起的分頁在逾時後完成登出。
-        }
-    };
-    return () => { active = false; channel.close(); };
-}
-
-/** 被接手或還在讀帳號的分頁無法代替使用中的分頁取消斷線登記。 */
-export async function requestLogout(uid: string) {
+// 同源的其他網站也共用瀏覽器儲存空間，只通知同一個專案與帳號的分頁。
+export function accountLogout(uid: string) {
     const original = auth?.currentUser;
-    if (typeof BroadcastChannel !== 'undefined') {
-        const channel = new BroadcastChannel(channelName(uid));
-        const request = crypto.randomUUID();
-        try {
-            const finished = await new Promise<boolean>(resolve => {
-                let timer = setTimeout(() => resolve(false), 1000);
-                channel.onmessage = ({ data }) => {
-                    if (data?.started === request) {
-                        clearTimeout(timer);
-                        // 離房、寫離線、取消斷線登記各有 1.5 秒上限。
-                        timer = setTimeout(() => resolve(false), 6000);
-                    } else if (data?.finished === request) {
-                        clearTimeout(timer);
-                        resolve(true);
-                    }
-                };
-                channel.postMessage({ request });
-            });
-            if (finished) return;
-        } finally { channel.close(); }
-    }
-    // 等候期間可能已經從另一分頁換帳號。
-    if (import.meta.env.DEV && port ? localStorage.getItem(testKey) === uid
-        : original?.uid === uid && auth?.currentUser === original) await logout();
+    return coordinateLogout('chess.logout.' + app.options.projectId + '.' + uid, async () => {
+        // 等各分頁收尾期間，玩家可能已換帳號。
+        if (import.meta.env.DEV && port) {
+            if (localStorage.getItem(testKey) !== uid) return;
+            localStorage.removeItem(testKey);
+            location.reload();
+        } else if (original?.uid === uid && auth?.currentUser === original) {
+            await signOut(auth);
+        }
+    });
 }
