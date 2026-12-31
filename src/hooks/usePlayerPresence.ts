@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { watchPlayer } from '../firebase/presenceSession';
 import { db } from '../firebase/config';
 import type { UserProfile } from '../types';
@@ -11,25 +11,17 @@ export function usePlayerPresence(id: string | null, isAdmin: boolean) {
     const [connected, setConnected] = useState<boolean | null>(null);
     const [loginError, setLoginError] = useState<string | null>(null);
     const [serverOffset, setServerOffset] = useState(0);
-    const session = useRef<ReturnType<typeof watchPlayer> | null>(null);
 
     useEffect(() => {
         if (!id) return;
-        const listener = watchPlayer(db, id, sessionId, isAdmin, {
+        return watchPlayer(db, id, sessionId, isAdmin, {
             setUser, setConnected, setLoginError, setServerOffset,
             onKicked() {
                 sessionStorage.setItem(SESSION_KICKED_KEY, id);
                 window.location.reload();
             },
-        });
-        session.current = listener;
-        return () => {
-            listener.close();
-            session.current = null;
-        };
+        }).close;
     }, [id, sessionId, isAdmin]);
 
-    const logout = async () => { await session.current?.logout(); };
-
-    return { user, connected, loginError, logout, serverOffset };
+    return { user, connected, loginError, serverOffset };
 }

@@ -1,23 +1,75 @@
+import { presence } from './mockIdentity.ts'; // 必須比 Firebase SDK 早載入。
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { connect, createServer, type Socket } from 'node:net';
-import { test, before, after, type TestContext } from 'node:test';
+import { test, before, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { deleteApp, initializeApp } from 'firebase/app';
+import { deleteApp, initializeApp, setLogLevel } from 'firebase/app';
+import { initializeAuth, inMemoryPersistence, signInWithCustomToken, signOut, type Auth } from 'firebase/auth';
 import { connectDatabaseEmulator, getDatabase, goOffline, goOnline, onValue, ref, type Database } from 'firebase/database';
-import { coordinateLogout } from '../src/firebase/logout.ts';
-import { emulator, port } from './emulator.mjs';
+import { watchAuthConnection } from '../src/firebase/authConnection.ts';
+import { port } from './emulator.mjs';
 import { watchPlayer } from '../src/firebase/presenceSession.ts';
 import { accountId, denied, registerPlayer } from '../src/firebase/accounts.ts';
-import { clients, waitFor } from './clients.ts';
+import { waitFor } from './clients.ts';
 import type { UserProfile } from '../src/types';
 
-const { client, admin, reset, close } = clients('demo-chess-presence');
+const { project, databaseURL, admin, reset } = presence;
+const host = '127.0.0.1';
+setLogLevel('error');
 before(reset);
-after(close);
 
-test('本機資料庫登入、斷線、自動重連、接手帳號及登出', { timeout: 30000 }, async t => {
-    const first = client('u1'), second = client('u1'), third = client('u1'), observer = client('u2');
+async function client(t: TestContext, uid: string, dbPort = port) {
+    const app = initializeApp({ projectId: project, databaseURL, apiKey: 'demo' }, crypto.randomUUID());
+    const auth = initializeAuth(app, { persistence: inMemoryPersistence });
+    const db = getDatabase(app);
+    const connection = watchAuthConnection(auth, db);
+    connectDatabaseEmulator(db, host, dbPort);
+    t.after(async () => {
+        // 先停掉 Auth 的權杖更新計時器。
+        await signOut(auth);
+        connection.stop();
+        await deleteApp(app);
+    });
+    await signInWithCustomToken(auth, uid);
+    return { auth, db, connection };
+}
+
+// 另一個分頁登出時，Auth SDK 收到 storage 事件後會走這條路。
+function syncLogout(auth: Auth) {
+    const sdk = auth as unknown as { _updateCurrentUser(user: null, skip: boolean): Promise<void> };
+    return sdk._updateCurrentUser(null, true);
+}
+
+function listen(t: TestContext, db: Database, id: string, name: string, isAdmin = false) {
+    const state = { profile: undefined as UserProfile | undefined, connected: false, kicked: false };
+    const errors: string[] = [];
+    const session = watchPlayer(db, id, name, isAdmin, {
+        setUser(profile) { state.profile = profile; },
+        setConnected(value) { state.connected = value; },
+        setLoginError(error) { if (error) errors.push(error); },
+        setServerOffset() {},
+        onKicked() { state.kicked = true; },
+    });
+    t.after(() => {
+        session.close();
+        assert.deepEqual(errors, []);
+    });
+    return state;
+}
+
+const online = (id: string) => admin('v2/users/' + id + '/isOnline');
+async function checkOffline(id: string) {
+    await waitFor(async () => await online(id) === false, id + ' 登出後仍在線上');
+    await delay(300);
+    assert.equal(await online(id), false, id + ' 登出後又上線');
+}
+
+test('本機資料庫登入、斷線、自動重連、接手帳號及本頁登出', { timeout: 30000 }, async t => {
+    const { db: first } = await client(t, 'u1');
+    const { db: second } = await client(t, 'u1');
+    const { db: third, auth } = await client(t, 'u1');
+    const { db: observer } = await client(t, 'u2');
     const id = 'Player';
     assert.equal(await accountId(first, 'u1'), null);
     assert.equal(await accountId(second, 'u1'), null);
@@ -33,118 +85,92 @@ test('本機資料庫登入、斷線、自動重連、接手帳號及登出', { 
     await registerPlayer(observer, 'u2', '觀眾');
     const target = ref(observer, 'v2/users/' + id);
     const server: { player?: UserProfile } = {};
-    const unsubscribe = onValue(target, snap => { server.player = snap.val(); });
-    let errors: string | null = null;
-    const kicked = new Set<string>();
-    const listen = (db: Database, name: string) => {
-        const state: { profile?: UserProfile; connected?: boolean } = {};
-        const sub = watchPlayer(db, id, name, false, {
-            setUser: profile => { state.profile = profile; },
-            setConnected: connected => { state.connected = connected; },
-            setLoginError: error => { if (error) errors = error; },
-            setServerOffset() {},
-            onKicked: () => { kicked.add(name); },
-        });
-        t.after(sub.close);
-        return { state, sub };
-    };
-    try {
-        const { state } = listen(first, 'first');
-        await waitFor(() => !!state.connected && !!server.player?.isOnline, '登入後未上線');
-        assert.equal(server.player?.sessionId, 'first');
-        assert.equal(state.profile?.wins, 0);
-        await admin('v2/users/' + id + '/wins', 3);
-        await waitFor(() => state.profile?.wins === 3, '戰績沒有同步');
-        goOffline(first);
-        await waitFor(() => state.connected === false && server.player?.isOnline === false, '斷線後未標示離線');
-        assert.ok(Number(server.player?.lastOnline) > 0);
-        goOnline(first);
-        await waitFor(() => !!state.connected && !!server.player?.isOnline, '斷線無法恢復');
-        assert.equal(server.player?.wins, 3);
-        goOffline(first);
-        await waitFor(() => state.connected === false && server.player?.isOnline === false, '第二次斷線登記失敗');
-        const replacement = listen(second, 'second');
-        await waitFor(() => !!replacement.state.connected && server.player?.sessionId === 'second', '接手帳號失敗');
-        goOnline(first);
-        await waitFor(() => kicked.has('first'), '過期分頁沒有退出');
-        assert.equal(server.player?.sessionId, 'second');
-        assert.equal(server.player?.isOnline, true);
-        assert.equal(replacement.state.profile?.wins, 3);
-        const takeover = listen(third, 'third');
-        await waitFor(() => kicked.has('second') && !!takeover.state.connected && server.player?.sessionId === 'third', '在線時無法切換分頁');
-        await admin('v2/users/' + id + '/isOnline', false);
-        await waitFor(() => server.player?.isOnline === true, '舊連線較晚寫入離線狀態，新的分頁沒有自動修正');
-        assert.equal(server.player?.sessionId, 'third');
-        await takeover.sub.logout();
-        await waitFor(() => server.player?.isOnline === false, '登出後仍顯示在線上');
-        const offlineAt = await admin('v2/users/' + id + '/lastOnline');
-        goOffline(third);
-        await delay(300);
-        assert.equal(await admin('v2/users/' + id + '/lastOnline'), offlineAt);
-        assert.equal(errors, null);
-    } finally { unsubscribe(); }
+    t.after(onValue(target, snap => { server.player = snap.val(); }));
+    const state = listen(t, first, id, 'first');
+    await waitFor(() => !!state.connected && !!server.player?.isOnline, '登入後未上線');
+    assert.equal(server.player?.sessionId, 'first');
+    assert.equal(state.profile?.wins, 0);
+    await admin('v2/users/' + id + '/wins', 3);
+    await waitFor(() => state.profile?.wins === 3, '戰績沒有同步');
+    goOffline(first);
+    await waitFor(() => state.connected === false && server.player?.isOnline === false, '斷線後未標示離線');
+    assert.ok(Number(server.player?.lastOnline) > 0);
+    goOnline(first);
+    await waitFor(() => !!state.connected && !!server.player?.isOnline, '斷線無法恢復');
+    assert.equal(server.player?.wins, 3);
+    goOffline(first);
+    await waitFor(() => state.connected === false && server.player?.isOnline === false, '第二次斷線登記失敗');
+    const replacement = listen(t, second, id, 'second');
+    await waitFor(() => !!replacement.connected && server.player?.sessionId === 'second', '接手帳號失敗');
+    goOnline(first);
+    await waitFor(() => state.kicked, '過期分頁沒有退出');
+    assert.equal(server.player?.sessionId, 'second');
+    assert.equal(server.player?.isOnline, true);
+    assert.equal(replacement.profile?.wins, 3);
+    const takeover = listen(t, third, id, 'third');
+    await waitFor(() => replacement.kicked && !!takeover.connected && server.player?.sessionId === 'third', '在線時無法切換分頁');
+    await admin('v2/users/' + id + '/isOnline', false);
+    await waitFor(() => server.player?.isOnline === true, '舊連線較晚寫入離線狀態，新的分頁沒有自動修正');
+    assert.equal(server.player?.sessionId, 'third');
+    await signOut(auth);
+    await checkOffline(id);
+    assert.equal(server.player?.isOnline, false);
 });
 
-test('連線期間立即登出，尚未完成的上線交易不會讓玩家留在線上', async t => {
-    const db = client('rapid');
-    const id = '早退';
-    await registerPlayer(db, 'rapid', id);
-    let connected = false;
-    let interrupted = false;
-    const errors: string[] = [];
-    const stop = onValue(ref(db, '.info/connected'), snap => {
-        if (connected && !snap.val()) interrupted = true;
-        connected = snap.val() === true;
+for (const swap of [false, true]) {
+    test(swap ? '同頁直接換帳號，原帳號離線' : '別的分頁登出，本頁也會離線', async t => {
+        const uid = swap ? 'swap' : 'sync';
+        const id = swap ? '換帳號' : '分頁登出';
+        const { db, auth, connection } = await client(t, uid);
+        await registerPlayer(db, uid, id);
+        const state = listen(t, db, id, uid);
+        await waitFor(() => state.connected, '尚未上線');
+        assert.equal(await online(id), true);
+        if (swap) await signInWithCustomToken(auth, 'another');
+        else await syncLogout(auth);
+        assert.equal(auth.currentUser?.uid ?? null, swap ? 'another' : null);
+        assert.equal(connection.closed, true);
+        await checkOffline(id);
+        assert.equal(state.connected, false);
     });
-    t.after(stop);
-    await waitFor(() => connected, '未連上模擬器');
-    const isOnline = () => admin('v2/users/' + id + '/isOnline');
-    for (const ms of [0, 5, 15, 40, 100]) {
-        const session = watchPlayer(db, id, 'rapid-' + ms, false, {
-            setUser() {},
-            setConnected() {},
-            setServerOffset() {},
-            setLoginError(error) { if (error) errors.push(error); },
-            onKicked() { errors.push('工作階段被接手'); },
-        });
-        try {
-            await delay(ms);
-            await session.logout();
-            assert.equal(await isOnline(), false, ms + 'ms 登出後仍在線上');
-            await delay(300);
-            assert.equal(await isOnline(), false, ms + 'ms 登出後又上線');
-            assert.equal(interrupted, false, '測試期間不應斷線');
-            assert.deepEqual(errors, []);
-        } finally { session.close(); }
-    }
-});
+}
 
-test('上線確認後立刻登出，重建玩家監聽前也會寫入離線', { timeout: 15000 }, async t => {
-    const db = client('confirmed');
+for (const logout of [signOut, syncLogout]) {
+    const label = logout === signOut ? '本頁' : '其他分頁';
+    test('上線期間從' + label + '登出，不會留在線上', async t => {
+        for (const ms of [0, 5, 15, 40, 100]) {
+            const id = label + ms;
+            const uid = (logout === signOut ? 'rapid' : 'sync') + ms;
+            const { db, auth, connection } = await client(t, uid);
+            await registerPlayer(db, uid, id);
+            listen(t, db, id, 'rapid-' + ms);
+            await delay(ms);
+            await logout(auth);
+            assert.equal(connection.closed, true);
+            await checkOffline(id);
+        }
+    });
+}
+
+test('收到上線確認時立刻登出，玩家仍會離線', { timeout: 15000 }, async t => {
+    const { db, auth } = await client(t, 'confirmed');
     const id = '剛上線';
     await registerPlayer(db, 'confirmed', id);
     await new Promise<void>((resolve, reject) => {
         const session = watchPlayer(db, id, 'confirmed-session', false, {
             setUser() {},
-            setConnected(connected) {
-                // 在上線交易完成的同一個回呼內登出，不等新的監聽填回快取。
-                if (connected) resolve(session.logout());
-            },
+            setConnected(connected) { if (connected) resolve(signOut(auth)); },
             setServerOffset() {},
             setLoginError(error) { if (error) reject(new Error(error)); },
             onKicked() { reject(new Error('工作階段被接手')); },
         });
         t.after(session.close);
     });
-    const isOnline = () => admin('v2/users/' + id + '/isOnline');
-    assert.equal(await isOnline(), false, '上線確認後立刻登出仍在線上');
-    await delay(300);
-    assert.equal(await isOnline(), false, '登出後又上線');
+    await checkOffline(id);
 });
 
 // 只延遲模擬器回程，讓交易已寫到伺服器，但用戶端尚未收到確認。
 async function delayedClient(t: TestContext, uid: string) {
-    const host = '127.0.0.1';
     const sockets = new Set<Socket>();
     let slow = false;
     const proxy = createServer(browser => {
@@ -178,95 +204,64 @@ async function delayedClient(t: TestContext, uid: string) {
     });
     const address = proxy.address();
     assert.ok(address && typeof address !== 'string');
-    const { databaseURL, project } = emulator('demo-chess-presence');
-    const app = initializeApp({ databaseURL, projectId: project }, 'delayed');
-    t.after(() => deleteApp(app));
-    const db = getDatabase(app);
-    connectDatabaseEmulator(db, host, address.port, {
-        mockUserToken: { sub: uid, firebase: { sign_in_provider: 'google.com', identities: {} } },
-    });
-    return { db, delayReplies(value: boolean) { slow = value; } };
+    return { ...await client(t, uid, address.port), delayReplies() { slow = true; } };
 }
 
-test('上線確認延遲時登出，保留斷線登記並在撤掉身分前關閉連線', { timeout: 25000 }, async t => {
-    const id = '慢連線';
-    const { db, delayReplies } = await delayedClient(t, 'slow');
-    await registerPlayer(db, 'slow', id);
-    let loaded = false, connected = false, confirmed = false;
-    const path = 'v2/users/' + id;
-    // 讓上線交易第一次送出時就帶有完整資料，不必先等快取同步。
-    t.after(onValue(ref(db, path), snap => { loaded = snap.exists(); }));
-    t.after(onValue(ref(db, '.info/connected'), snap => { connected = snap.val() === true; }));
-    await waitFor(() => loaded && connected, '尚未讀到初始資料');
-    delayReplies(true);
-    const session = watchPlayer(db, id, 'slow-session', false, {
-        setUser() {},
-        setConnected(value) { if (value) confirmed = true; },
-        setLoginError(error) { if (error) assert.fail(error); },
-        setServerOffset() {},
-        onKicked() { assert.fail('工作階段被接手'); },
+for (const repair of [false, true]) {
+    const stage = repair ? '補登' : '上線';
+    test(stage + '確認延遲四秒時登出，仍會執行斷線登記且不回報連線錯誤', { timeout: 25000 }, async t => {
+        const id = '慢' + stage;
+        const uid = repair ? 'repair' : 'slow';
+        const { db, auth, connection, delayReplies } = await delayedClient(t, uid);
+        await registerPlayer(db, uid, id);
+        let loaded = false, connected = false;
+        // 讓上線交易第一次送出時就帶有完整資料，不必先等快取同步。
+        t.after(onValue(ref(db, 'v2/users/' + id), snap => { loaded = snap.exists(); }));
+        t.after(onValue(ref(db, '.info/connected'), snap => { connected = snap.val() === true; }));
+        await waitFor(() => loaded && connected, '尚未讀到初始資料');
+        if (!repair) delayReplies();
+        const state = listen(t, db, id, uid);
+        if (repair) {
+            await waitFor(() => state.connected, '尚未上線');
+            delayReplies();
+            // 模擬舊分頁的離線狀態晚到，讓使用中的分頁送出補登交易。
+            await admin('v2/users/' + id + '/isOnline', false);
+        }
+        await waitFor(async () => await online(id) === true, '伺服器未完成' + stage + '交易');
+        if (!repair) assert.equal(state.connected, false, '用戶端不應已收到確認');
+        await signOut(auth);
+        assert.equal(connection.closed, true);
+        assert.equal(connected, false);
+        await checkOffline(id);
     });
-    t.after(session.close);
-    await waitFor(async () => await admin(path + '/isOnline') === true, '伺服器未完成上線交易');
-    assert.equal(confirmed, false);
-    await session.logout();
-    assert.equal(connected, false, '逾時後應先關閉連線');
-    await waitFor(async () => await admin(path + '/isOnline') === false, '斷線登記未執行');
-    delayReplies(false);
-    assert.equal(await accountId(db, 'slow'), id);
-    await waitFor(() => connected, '登出後無法重新連線');
-    assert.equal(await admin(path + '/isOnline'), false);
-});
-
-// 模擬同一瀏覽器的 Google 登出，連線保留，只撤掉各分頁的登入身分。
-function removeAuth(db: Database) {
-    const sdk = db as unknown as { _repoInternal: { server_: { refreshAuthToken(token: null): void } } };
-    sdk._repoInternal.server_.refreshAuthToken(null);
 }
 
 for (const sameBrowser of [true, false]) {
-    test(sameBrowser ? '管理員從舊分頁登出，等兩頁都收尾才撤掉身分' : '管理員從舊分頁登出，另一台裝置的工作階段維持在線上', async t => {
+    test(sameBrowser ? '管理員從舊分頁登出，兩頁都離線' : '管理員從舊分頁登出，另一台裝置維持原工作階段', async t => {
         const uid = sameBrowser ? 'tabs' : 'devices';
         const id = sameBrowser ? '同瀏覽器' : '另一台';
-        const first = client(uid), second = client(uid);
-        await registerPlayer(first, uid, id);
-        const listen = (db: Database, sessionId: string) => {
-            let current: string | undefined;
-            const session = watchPlayer(db, id, sessionId, true, {
-                setUser(profile) { current = profile.sessionId; },
-                setConnected() {},
-                setServerOffset() {},
-                setLoginError(error) { if (error) assert.fail(error); },
-                onKicked() { assert.fail('管理員不應被請出'); },
-            });
-            t.after(session.close);
-            return { session, current: () => current };
-        };
-        const old = listen(first, 'older');
-        await waitFor(() => old.current() === 'older', '舊分頁未上線');
-        const active = listen(second, 'active');
-        await waitFor(() => old.current() === 'active' && active.current() === 'active', '新分頁未接手');
-        let signOuts = 0;
-        const channel = crypto.randomUUID();
-        const source = coordinateLogout(channel, async () => {
-            signOuts++;
-            removeAuth(first);
-            if (sameBrowser) removeAuth(second);
-        });
-        const other = coordinateLogout(sameBrowser ? channel : crypto.randomUUID(), async () => {
-            assert.fail('登出應由發起的分頁執行');
-        });
-        t.after(source.handleLogoutRequests(old.session.logout));
-        t.after(other.handleLogoutRequests(async () => {
-            await delay(450); // 模擬使用中的分頁需要先離開房間。
-            await active.session.logout();
-        }));
-        await source.requestLogout();
-        assert.equal(signOuts, 1);
-        const profile = await admin('v2/users/' + id);
-        assert.equal(profile.isOnline, !sameBrowser);
-        assert.equal(profile.sessionId, 'active');
-        await delay(300);
-        assert.equal(await admin('v2/users/' + id + '/isOnline'), !sameBrowser);
+        const first = await client(t, uid);
+        const second = await client(t, uid);
+        await registerPlayer(first.db, uid, id);
+        const old = listen(t, first.db, id, 'older', true);
+        await waitFor(() => old.profile?.sessionId === 'older', '舊分頁未上線');
+        const active = listen(t, second.db, id, 'active', true);
+        await waitFor(() => old.profile?.sessionId === 'active' && active.profile?.sessionId === 'active', '新分頁未接手');
+        await signOut(first.auth);
+        assert.equal(first.connection.closed, true);
+        if (sameBrowser) {
+            await delay(50);
+            await syncLogout(second.auth);
+            await checkOffline(id);
+        } else {
+            // 等舊連線的斷線登記抵達，讓使用中的裝置有機會修復上線狀態。
+            await delay(300);
+            await waitFor(async () => await online(id) === true, '另一台裝置沒有保持上線');
+        }
+        assert.equal(second.connection.closed, sameBrowser);
+        assert.equal(old.connected, false);
+        assert.equal(active.connected, !sameBrowser);
+        assert.equal(old.kicked || active.kicked, false);
+        assert.equal(await admin('v2/users/' + id + '/sessionId'), 'active');
     });
 }

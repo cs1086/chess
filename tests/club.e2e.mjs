@@ -1,6 +1,6 @@
 import { playStep } from './playStep.mjs';
 // Run against Vite with VITE_DB_EMULATOR_PORT set. Never enter an ID on a live site.
-import { ui, url, signIn, landing, loginButton, startLogin, controlConnection } from './login.mjs';
+import { ui, url, signIn, resumeAccount, landing, loginButton, startLogin, controlConnection } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -36,6 +36,7 @@ async function loginFlow() {
             await p.getByText('這個 ID 已經有人使用，或是保留給別人，請換一個').waitFor();
             await btn(p, '登出並切換 Google 帳號').click();
             await btn(p, loginButton).waitFor();
+            await startLogin(p);
         } finally { await p.close(); }
     }
     for (const ua of ['Line/14.0', 'FBAN/FBIOS', 'Messenger', 'Instagram', 'MicroMessenger', 'Android 13; wv)']) {
@@ -57,32 +58,105 @@ async function loginFlow() {
             }
         } finally { await p.close(); }
     }
-    for (const interrupted of [false, true]) {
-        const context = await browser.newContext({ viewport: phone });
-        const id = (interrupted ? 'tab' : 'live') + stamp;
-        try {
-            const first = await context.newPage();
-            await signIn(first, id);
-            const second = await context.newPage();
-            await second.goto(url);
-            await btn(second, '登出').waitFor();
-            await btn(first, '在這裡繼續').waitFor();
-            if (interrupted) {
-                await btn(second, '五子棋').click();
-                await btn(second.getByRole('dialog'), '建立房間').click();
-                await btn(second, '離開房間').waitFor();
-                assert.ok(Object.values(await ui.admin('v2/members')).some(list => list[id]));
-                assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), true);
-                await btn(first, '登出並切換 Google 帳號').click();
-            } else {
-                await btn(second, '登出').click();
-            }
-            for (const p of [first, second]) await btn(p, loginButton).waitFor();
-            assert.ok(Object.values(await ui.admin('v2/members') ?? {}).every(list => !list[id]));
-            assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), false);
-        } finally { await context.close(); }
+    for (const interrupted of [false, true]) await tabLogout(interrupted);
+    await offlineLogout();
+    console.log('登入、取名、保留名稱、跨分頁與離線登出、內建瀏覽器和 390px 手機檢查通過');
+}
+
+async function waitOffline(id) {
+    // 登入畫面可先顯示，斷線登記稍後才會反映在伺服器。
+    const deadline = Date.now() + 8500;
+    while (await ui.admin('v2/users/' + id + '/isOnline') !== false) {
+        assert.ok(Date.now() < deadline, id + ' 未離線');
+        await new Promise(resolve => setTimeout(resolve, 50));
     }
-    console.log('登入、取名、保留名稱、跨分頁登出、內建瀏覽器和 390px 手機檢查通過');
+}
+
+async function openRoom(page, id) {
+    await btn(page, '五子棋').click();
+    await btn(page.getByRole('dialog'), '建立房間').click();
+    await btn(page, '離開房間').waitFor();
+    const members = await ui.admin('v2/members');
+    const room = Object.keys(members).find(r => members[r][id]?.role === 'player');
+    assert.ok(room);
+    return room;
+}
+
+async function checkSeat(room, id) {
+    assert.equal(await ui.admin('v2/rooms/' + room + '/hostId'), id);
+    assert.equal(await ui.admin('v2/members/' + room + '/' + id + '/role'), 'player');
+}
+
+async function clearRoom(room) {
+    if (!room) return;
+    await ui.admin('v2/members/' + room, null);
+    await ui.admin('v2/rooms/' + room, null);
+}
+
+async function tabLogout(interrupted) {
+    const context = await browser.newContext({ viewport: phone });
+    const id = (interrupted ? 'tab' : 'live') + stamp;
+    let room;
+    try {
+        const first = await context.newPage();
+        await signIn(first, id);
+        const second = await context.newPage();
+        await second.goto(url);
+        await btn(second, '登出').waitFor();
+        await btn(first, '在這裡繼續').waitFor();
+        if (interrupted) room = await openRoom(second, id);
+        assert.equal(await ui.admin('v2/users/' + id + '/isOnline'), true);
+        for (const page of [first, second]) await page.evaluate(() => { window.beforeLogout = true; });
+        if (interrupted) await btn(first, '登出並切換 Google 帳號').click();
+        else await btn(second, '登出').click();
+        for (const page of [first, second]) {
+            await btn(page, loginButton).waitFor();
+            assert.equal(await page.evaluate(() => window.beforeLogout), true, '登出時不應重新載入');
+        }
+        await waitOffline(id);
+        if (room) await checkSeat(room, id);
+    } finally {
+        await context.close();
+        await clearRoom(room);
+    }
+}
+
+async function offlineLogout() {
+    const id = 'away' + stamp;
+    const first = await browser.newPage({ viewport: phone });
+    const second = await browser.newPage({ viewport: desktop });
+    let room;
+    try {
+        await controlConnection(first);
+        await signIn(first, id);
+        room = await openRoom(first, id);
+        const path = 'v2/users/' + id;
+        const original = await ui.admin(path + '/sessionId');
+        await first.drop();
+        await first.getByRole('heading', { name: '正在重新連線' }).waitFor();
+        await waitOffline(id);
+        await landing(second);
+        await resumeAccount(second, id);
+        await btn(second, '離開房間').waitFor();
+        const active = await ui.admin(path + '/sessionId');
+        assert.ok(active && active !== original);
+        await btn(first, '回到登入頁').click();
+        await btn(first, loginButton).waitFor();
+        await first.restore();
+        await first.waitForFunction(() => navigator.onLine);
+        // 給舊連線一次重連機會，再核對新裝置的工作階段和原來的房間。
+        await first.waitForTimeout(1000);
+        await btn(first, loginButton).waitFor();
+        await btn(second, '離開房間').waitFor();
+        await checkSeat(room, id);
+        const profile = await ui.admin(path);
+        assert.equal(profile.sessionId, active);
+        assert.equal(profile.isOnline, true);
+    } finally {
+        await first.close();
+        await second.close();
+        await clearRoom(room);
+    }
 }
 
 async function player(id, viewport=desktop) {

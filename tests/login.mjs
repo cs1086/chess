@@ -19,13 +19,18 @@ export async function startLogin(page) {
     await page.getByText('玩家 ID 取好後就不能更改。').waitFor();
 }
 
+// 已取名的帳號可能直接回到房間，由呼叫端確認目的地。
+export async function resumeAccount(page, id) {
+    const uid = accounts.get(id);
+    assert.ok(uid);
+    await page.evaluate(([key, uid]) => localStorage.setItem(key, uid), [key, uid]);
+    await page.reload();
+}
+
 export async function signIn(page, id, beforeRegister) {
     await landing(page);
-    const uid = accounts.get(id);
-    if (uid) {
-        // 第二台裝置以相同 uid 連線，不重新取名。
-        await page.evaluate(([key, uid]) => localStorage.setItem(key, uid), [key, uid]);
-        await page.reload();
+    if (accounts.has(id)) {
+        await resumeAccount(page, id);
     } else {
         await startLogin(page);
         const fresh = await page.evaluate(key => localStorage.getItem(key), key);

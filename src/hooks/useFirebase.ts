@@ -23,7 +23,6 @@ import { awayFor, playersAwayFor, LOBBY_HIDE_MS, BIG_TWO_AWAY_MS } from '../fire
 import { usePlayerPresence, SESSION_KICKED_KEY } from './usePlayerPresence';
 import { rematchSeats } from '../firebase/roomLifecycle';
 import { watchLobby, watchGame, watchChat, type LobbyData } from '../firebase/subscriptions';
-import { settle } from '../firebase/presenceSession';
 import { resetStats } from '../firebase/accounts';
 import * as actions from '../firebase/roomActions';
 import { readAim, type Aim } from '../games/pool/match';
@@ -61,7 +60,7 @@ interface GameSnapshot {
 
 export const useFirebase = (userId: string) => {
     const isAdmin = userId === ADMIN_ID;
-    const { connected, user, serverOffset, loginError, logout: endPresence } = usePlayerPresence(userId, isAdmin);
+    const { connected, user, serverOffset, loginError } = usePlayerPresence(userId, isAdmin);
     const [readError, setReadError] = useState<string | null>(null);
     const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
     const [chat, setChat] = useState<{ room: string; messages: ChatMessage[] }>();
@@ -490,12 +489,6 @@ export const useFirebase = (userId: string) => {
         lobbyRooms,
         notice,
         clearNotice,
-        logout: async () => {
-            if (currentRoom && feed.current) {
-                await settle(feed.current.confirm(() => actions.leaveRoom(db, currentRoom, userId, missedScore), currentRoom.id));
-            }
-            await endPresence();
-        },
         leaveSpectating,
         leaveBigTwoMatch,
         restartBigTwoMatch,

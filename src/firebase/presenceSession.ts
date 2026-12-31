@@ -1,4 +1,4 @@
-import { goOffline, onDisconnect, onValue, ref, runTransaction, serverTimestamp, type Database } from 'firebase/database';
+import { onDisconnect, onValue, ref, runTransaction, serverTimestamp, type Database } from 'firebase/database';
 import type { UserProfile } from '../types';
 
 interface PresenceCallbacks {
@@ -9,29 +9,20 @@ interface PresenceCallbacks {
     onKicked: () => void;
 }
 
-export async function settle(work: Promise<unknown>) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 1500); });
-    try { return await Promise.race([work.then(() => true), timeout]); }
-    catch { return await timeout; }
-    finally { clearTimeout(timer); }
-}
-
 /**
  * 登入可以接手 ID，網路恢復時則只能續用自己的工作階段。
  * 先等伺服器接受斷線登記才上線，避免短暫連線後永遠顯示在線上。
  */
 export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin: boolean, callbacks: PresenceCallbacks) {
     const { setConnected, setLoginError, setServerOffset, setUser, onKicked } = callbacks;
-    let signingOut = false;
+    let kicked = false;
     const userRef = ref(db, `v2/users/${id}`);
     let disposed = false;
     let generation = 0;
     let claimed = false;
-    let connected = false;
     let online = false;
     let stopProfile: (() => void) | undefined;
-    const active = () => !disposed && !signingOut;
+    const active = () => !disposed && !kicked;
     const timeout = setTimeout(() => {
         if (active() && !claimed) setConnected(false);
     }, 10000);
@@ -41,11 +32,19 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         setLoginError('無法讀寫玩家資料，請確認連線和資料庫權限後重試');
         setConnected(false);
     };
-    const kick = () => {
+    const failClaim = (version: number) => (error: unknown) => {
+        if (version === generation) fail(error);
+    };
+    const kick = async () => {
         if (!active()) return;
-        signingOut = true;
+        kicked = true;
         setConnected(false);
-        void settle(onDisconnect(userRef).cancel()).then(() => { if (!disposed) onKicked(); });
+        // 已被接手的分頁重新載入前，先取消自己的斷線登記。
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 1500); });
+        await Promise.race([onDisconnect(userRef).cancel().catch(() => limit), limit]);
+        clearTimeout(timer);
+        if (!disposed) onKicked();
     };
 
     const claim = async (version: number) => {
@@ -59,7 +58,7 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
             return { ...profile, lastOnline: serverTimestamp(), isOnline: true, sessionId };
         }, { applyLocally: false });
         if (!valid()) return;
-        if (!result.committed) { kick(); return; }
+        if (!result.committed) { void kick(); return; }
         claimed = true;
         online = true;
         clearTimeout(timeout);
@@ -70,10 +69,11 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         stopProfile ??= onValue(userRef, snapshot => {
             if (!active() || !online) return;
             const profile = snapshot.val() as UserProfile | null;
-            if (!isAdmin && profile?.sessionId && profile.sessionId !== sessionId) { kick(); return; }
+            if (!isAdmin && profile?.sessionId && profile.sessionId !== sessionId) { void kick(); return; }
             if (!profile?.isOnline) {
                 if (!isAdmin || !profile?.sessionId || profile.sessionId === sessionId) {
-                    void claim(generation).catch(fail);
+                    const current = generation;
+                    void claim(current).catch(failClaim(current));
                 }
                 return;
             }
@@ -87,9 +87,8 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
     const stopConnection = onValue(ref(db, '.info/connected'), snapshot => {
         if (!active()) return;
         const version = ++generation;
-        connected = snapshot.val() === true;
         online = false;
-        if (!connected) {
+        if (snapshot.val() !== true) {
             if (claimed) setConnected(false);
             return;
         }
@@ -97,7 +96,7 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
             .then(() => {
                 if (active() && version === generation) return claim(version);
             })
-            .catch(error => { if (version === generation) fail(error); });
+            .catch(failClaim(version));
     }, fail);
     const stopOffset = onValue(ref(db, '.info/serverTimeOffset'), snapshot => {
         setServerOffset(Number(snapshot.val()) || 0);
@@ -109,21 +108,6 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
             stopProfile?.();
             stopConnection();
             stopOffset();
-        },
-        async logout() {
-            signingOut = true;
-            if (!connected) return;
-            // 上線交易可能還在等確認。同一路徑的離線交易會排在它之後，只更新自己的工作階段。
-            const confirmed = await settle(runTransaction(userRef, profile => {
-                // 上線交易結束後，新的監聽可能還沒拿到資料。先讓伺服器核對空值。
-                if (!profile) return null;
-                if (profile.sessionId !== sessionId) return;
-                return { ...profile, isOnline: false, lastOnline: serverTimestamp() };
-            }, { applyLocally: false }));
-            // 只有寫入成功或已確認是別的工作階段，才取消登記。
-            // 交易失敗或逾時時，趁身分還有效先斷線，讓伺服器執行登記。
-            if (confirmed) await settle(onDisconnect(userRef).cancel());
-            else goOffline(db);
         },
     };
 }

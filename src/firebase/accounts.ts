@@ -1,4 +1,4 @@
-import { get, goOnline, ref, serverTimestamp, update, type Database } from 'firebase/database';
+import { get, ref, serverTimestamp, update, type Database } from 'firebase/database';
 
 export const zeroStats = { wins: 0, losses: 0, surrenders: 0, runaways: 0, rejections: 0 };
 
@@ -7,8 +7,6 @@ export function denied(error: unknown) {
 }
 
 export async function accountId(db: Database, uid: string): Promise<string | null> {
-    // 前次登出可能為了執行斷線登記而主動關閉連線。
-    goOnline(db);
     return (await get(ref(db, 'v2/accounts/' + uid))).val();
 }
 
