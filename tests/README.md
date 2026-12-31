@@ -1,13 +1,21 @@
 # 棋聚測試
 
-本機驗證使用 Node.js 26、Chrome、Java 17 與 Firebase Realtime Database Emulator 4.11.2。
+本機驗證使用 Node.js 24、Chrome、Java 17 與 Firebase Realtime Database Emulator 4.11.2。
 
-## 不需連線的檢查
+## 不需連線到 Firebase 的檢查
+
+從 repo 根目錄執行以下指令，Windows 使用 Git for Windows 的 Git Bash。請使用沒有本機環境設定檔的工作副本。
+
+```sh
+python3 -I .github/delivery.py check
+```
+
+這會掃描原始碼，依序執行以下步驟，再掃描成品。`npm run build` 包含 `tsc -b` 型別檢查。檢查時會產生假的 Firebase 網頁設定供建置使用，驗證掃描器能辨識這次建置的公開設定。
 
 ```sh
 npm ci
-npm test
 npm run lint
+npm test
 npm run build
 ```
 
