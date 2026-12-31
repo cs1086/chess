@@ -81,7 +81,39 @@ async function local() {
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
     await btn(p,'進入大廳').waitFor();
-    await p.goto(url+'?practice=pool');
+    for (const width of [320,390,393]) {
+        await p.setViewportSize({...phone,width});
+        await p.goto(url+'?practice=pool');
+        const layout = await p.locator('.pool-header').evaluate(async header => {
+            await document.fonts.ready;
+            const viewport = document.documentElement;
+            const wrapped = [...header.querySelectorAll('button')].filter(button => {
+                const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+                const lines = new Set();
+                const range = document.createRange();
+                while (text.nextNode()) {
+                    range.selectNodeContents(text.currentNode);
+                    for (const rect of range.getClientRects()) {
+                        if (rect.width > 0 && rect.height > 0) lines.add(Math.round(rect.top));
+                    }
+                }
+                return lines.size > 1;
+            }).map(button => button.textContent.trim());
+            const main = header.closest('main');
+            const title = document.createRange();
+            title.selectNode(header.querySelector('h1').lastChild);
+            return {
+                wrapped,
+                headerOverflow:header.scrollWidth - header.clientWidth,
+                pageOverflow:Math.max(viewport.scrollWidth - viewport.clientWidth, main.scrollWidth - main.clientWidth),
+                titleWidth:title.getBoundingClientRect().width,
+            };
+        });
+        assert.deepEqual(layout.wrapped, [], `${width}px 標題列按鈕斷行`);
+        assert.equal(layout.headerOverflow, 0, `${width}px 標題列橫向溢出`);
+        assert.equal(layout.pageOverflow, 0, `${width}px 頁面橫向溢出`);
+        if (width === 393) assert.ok(layout.titleWidth > 0, `${width}px 應顯示美式撞球標題`);
+    }
     await btn(p,'同機雙人').waitFor();
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
