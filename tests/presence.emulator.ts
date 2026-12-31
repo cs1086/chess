@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { goOffline, goOnline, onValue, ref, type Database } from 'firebase/database';
 import { watchPlayer } from '../src/firebase/presenceSession.ts';
-import { accountId, registerPlayer } from '../src/firebase/accounts.ts';
+import { accountId, denied, registerPlayer } from '../src/firebase/accounts.ts';
 import { clients, waitFor } from './clients.ts';
 import type { UserProfile } from '../src/types';
 
@@ -15,10 +15,16 @@ test('本機資料庫登入、斷線、自動重連、接手帳號及登出', { 
     const first = client('u1'), second = client('u1'), third = client('u1'), observer = client('u2');
     const id = 'Player';
     assert.equal(await accountId(first, 'u1'), null);
-    await registerPlayer(first, 'u1', id);
+    assert.equal(await accountId(second, 'u1'), null);
+    assert.equal(await registerPlayer(first, 'u1', id), id);
+    assert.equal(await registerPlayer(second, 'u1', 'New'), id);
     assert.equal(await accountId(second, 'u1'), id);
+    assert.equal(await admin('v2/names/new'), null);
+    assert.equal(await admin('v2/users/New'), null);
     await assert.rejects(registerPlayer(observer, 'u2', 'PLAYER'), /permission[_ ]denied/i);
-    await assert.rejects(registerPlayer(third, 'u1', 'New'), /permission[_ ]denied/i);
+    assert.equal(await accountId(observer, 'u2'), null);
+    // 寫入和重讀都被拒時，不能把帳號讀取錯誤當成重名。
+    await assert.rejects(registerPlayer(observer, 'u1', 'New'), error => error instanceof Error && !denied(error));
     await registerPlayer(observer, 'u2', '觀眾');
     const target = ref(observer, 'v2/users/' + id);
     const server: { player?: UserProfile } = {};

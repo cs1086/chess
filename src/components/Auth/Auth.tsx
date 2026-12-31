@@ -42,8 +42,8 @@ export function Auth({ onPractice, uid, onRegistered }: {
         if (/^bot_/i.test(value)) return setError('bot_ 開頭的 ID 保留給電腦玩家');
         setBusy(true);
         try {
-            await registerPlayer(db, uid, value);
-            onRegistered?.(value);
+            const registered = await registerPlayer(db, uid, value);
+            onRegistered?.(registered);
         } catch (e) {
             setError(denied(e) ? '這個 ID 已經有人使用，或是保留給別人，請換一個' : '無法登記玩家 ID，請稍後再試。');
         } finally {

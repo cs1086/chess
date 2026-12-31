@@ -10,12 +10,23 @@ export async function accountId(db: Database, uid: string): Promise<string | nul
     return (await get(ref(db, 'v2/accounts/' + uid))).val();
 }
 
-export function registerPlayer(db: Database, uid: string, id: string) {
-    return update(ref(db, 'v2'), {
-        ['accounts/' + uid]: id,
-        ['names/' + id.toLowerCase()]: uid,
-        ['users/' + id]: { ...zeroStats, isOnline: false, lastOnline: serverTimestamp() },
-    });
+export async function registerPlayer(db: Database, uid: string, id: string) {
+    try {
+        await update(ref(db, 'v2'), {
+            ['accounts/' + uid]: id,
+            ['names/' + id.toLowerCase()]: uid,
+            ['users/' + id]: { ...zeroStats, isOnline: false, lastOnline: serverTimestamp() },
+        });
+        return id;
+    } catch (error) {
+        if (!denied(error)) throw error;
+        // 另一台裝置可能已登記，或上一次寫入成功但沒收到回應。
+        const registered = await accountId(db, uid).catch(cause => {
+            throw new Error('無法確認玩家 ID', { cause });
+        });
+        if (registered) return registered;
+        throw error;
+    }
 }
 
 export function resetStats(db: Database, ids: string[]) {
