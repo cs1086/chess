@@ -199,6 +199,34 @@ test('超額處理不能移除已補上空位、已離開或重新排隊的玩�
     assert.deepEqual((await room(r.id)).members.丙, current.members.丙);
 });
 
+test('超額交易送出前重新入座，伺服器要求重試時保留新座位和入座時間', async t => {
+    const r = await ready();
+    await delay(30);
+    await joinRoom(c, { ...r, players: r.players.slice(0, 1) }, '丙');
+    const stale = await room(r.id);
+    assert.ok(overflow(stale, '丙'));
+    const key = 'members/' + r.id + '/丙';
+    let at = 0;
+    t.after(onValue(path(c, key), snap => { at = snap.val()?.at; }));
+    await waitFor(() => at === stale.members.丙.at, '交易前未讀到原座位');
+    const held = holdTransaction(c, 'v2/' + key);
+    const outcome = assert.rejects(resolveOverflow(c, stale, '丙'), /座位已變更/);
+    const transaction = await held; // 已通過交易前的名單和時間比對。
+    const other = client('c');
+    await leaveRoom(other, stale, '丙', missed);
+    await leaveRoom(b, await room(r.id), '乙', missed);
+    await joinRoom(other, await room(r.id), '丙');
+    const seated = await room(r.id);
+    assert.ok(!overflow(seated, '丙') && seated.members.丙.at > stale.members.丙.at);
+    // 讓換成觀戰時的伺服器時間能不同於入座時間，避免規則因同一毫秒而拒絕。
+    await delay(30);
+    assert.equal(await transaction.send(), 'datastale');
+    await outcome;
+    await waitFor(() => at === seated.members.丙.at, '舊分頁未收到新座位');
+    assert.deepEqual(await read(key), seated.members.丙);
+    assert.ok((await room(r.id)).players.some(p => p.id === '丙'));
+});
+
 test('同時入座、開局與連按兩次開局，只有一盤可見，晚到者改觀戰', async () => {
     const r = await ready();
     // 讓已入座的甲、乙取得較早的時間，丙只和開局操作競爭。
