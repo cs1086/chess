@@ -3,7 +3,12 @@ import { canPlace, type Point } from './physics';
 
 export type Aim = { angle: number; power: number; point: Point; placing: boolean };
 export type Action = { type: 'shoot'; shot: number; aim: Aim } | { type: 'resign' } | { type: 'claim' };
-export const disconnectGrace = 60_000;
+const disconnectGrace = 60_000;
+
+// 已離房用 Infinity 表示。留在房裡的真人對手則要連續離線滿一分鐘。
+export function canClaimWin(opponentId: string | undefined, away: number) {
+    return !!opponentId && !opponentId.startsWith('bot_') && away >= disconnectGrace;
+}
 
 // 以最新的座位與桿數覆核，避免連點、斷線前的舊操作或觀戰者操作影響比賽。
 export function play(state: PoolState, actor: string, action: Action, now: number, away = 0) {
@@ -11,9 +16,10 @@ export function play(state: PoolState, actor: string, action: Action, now: numbe
     if (state.status !== 'playing' || seat < 0) return null;
     if (action.type === 'claim') {
         const opponent = state.players[1 - seat];
-        if (!Number.isFinite(away) || away < disconnectGrace || opponent.id.startsWith('bot_')) return null;
+        if (!canClaimWin(opponent.id, away)) return null;
+        const reason = away === Infinity ? '已離開' : '離線超過一分鐘';
         return { ...state, winner: seat, turn: seat, status: 'ended' as const,
-            message: `${opponent.name} 離線超過一分鐘，${state.players[seat].name} 獲勝` };
+            message: `${opponent.name} ${reason}，${state.players[seat].name} 獲勝` };
     }
     if (action.type === 'resign') return resignPool(state, actor);
     const {angle, power, point, placing} = action.aim;

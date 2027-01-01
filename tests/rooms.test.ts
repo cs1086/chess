@@ -1,138 +1,213 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Room, UserProfile } from '../src/types';
 import {
-    changeSettings, enterRoom, findRoom, leaveMember, normalizeRoom, publishGame,
-    rematchSeats, returnToWaiting, roomMember,
+    composeRooms, findRoom, leavePatch, overflow, readyMark, rematchSeats, removalNotice, type RoomData,
 } from '../src/firebase/roomLifecycle';
 import {
-    HOST_AWAY_MS, MEMBER_AWAY_MS, ROOM_ABANDONED_MS, playersAwayFor, sweepRoom,
+    HOST_AWAY_MS, MEMBER_AWAY_MS, ROOM_ABANDONED_MS, TAKEOVER_STEP, playersAwayFor, sweepRoom,
 } from '../src/firebase/roomPresence';
+import {
+    embeddedBrowser, externalLink, getKickedPlayer, loginProblem, readStorage, setKickedPlayer, writeStorage,
+} from '../src/firebase/browser';
+import { zeroStats } from '../src/firebase/accounts';
+import { alreadyScored, scorePatch } from '../src/games/common/stats';
+import { createGomoku } from '../src/games/gomoku/game';
+import { finish } from '../src/games/common/envelope';
+import { increment } from 'firebase/database';
 
-function player(id: string): UserProfile {
-    return {
-        id, name: id, isReady: true, isOnline: true, lastOnline: 0, inChatRoom: false,
-        wins: 0, losses: 0, surrenders: 0, runaways: 0, rejections: 0,
-    };
-}
-
-const host = player('主持');
-const guest = player('玩家');
-const watcher = player('觀眾');
-const waiting: Room = {
-    id: 'test', hostId: host.id, gameType: 'chess', status: 'waiting', createdAt: 0,
-    players: [host, guest], spectators: [], allowSpectators: true, fillWithBots: false,
-    minPlayers: 2, maxPlayers: 2,
+const waiting: RoomData = {
+    hostId: 'A', gameType: 'gomoku', allowSpectators: true, fillWithBots: false, rev: 0,
+    maxPlayers: 2, minPlayers: 2, createdAt: 0, locked: true,
 };
-const playing: Room = { ...waiting, status: 'playing', activeGameId: 'match' };
-const live = { isOnline: true, lastOnline: 0 };
-const offline = { isOnline: false, lastOnline: 0 };
-const both = { [host.id]: live, [guest.id]: live };
+const match = { gameId: 'g', seats: { A: true, C: true } } as const;
+const playing = { ...waiting, match };
+const live = { ...zeroStats, isOnline: true, lastOnline: 0 };
+const offline = { ...live, isOnline: false };
+const users = { A: live, B: { ...live, wins: 3 }, C: live, D: live };
+const player = (at: number) => ({ role: 'player' as const, at, ready: '0:' });
+const members = { C: player(2), A: player(1), B: player(2), D: { role: 'watch' as const, at: 0 } };
+const room = (data: RoomData = waiting) => composeRooms({ r: data }, { r: members }, users)[0];
 
-test('房間名單處理缺少的陣列、稀疏陣列及物件，入座時不沿用上次的登入和準備狀態', () => {
-    const raw = { ...waiting, players: { 0: host, 2: guest }, spectators: undefined } as unknown as Room;
-    assert.deepEqual(normalizeRoom(raw), waiting);
-    const sparse = [host];
-    sparse[2] = guest;
-    assert.deepEqual(normalizeRoom({ ...raw, players: sparse }), waiting);
-    const joined = roomMember({ ...guest, activeGameId: 'other', sessionId: 'old' });
-    assert.deepEqual(joined, { ...guest, isReady: false });
-});
-
-test('同時搶最後一席或剛開局時，後到者只能觀戰，並重新檢查密碼與權限', () => {
-    const seen = { ...waiting, password: '123', players: [host] };
-    const full = enterRoom(seen, guest, '123');
-    assert.ok(typeof full !== 'string');
-    assert.equal(enterRoom(full, watcher, '321'), '密碼錯誤');
-    for (const room of [full, { ...playing, password: '123', players: [host] }]) {
-        const result = enterRoom(room, watcher, '123');
-        assert.ok(typeof result !== 'string');
-        assert.deepEqual(result.players, room.players);
-        assert.deepEqual(result.spectators, [roomMember(watcher)]);
-        assert.equal(typeof enterRoom({ ...room, allowSpectators: false }, watcher, '123'), 'string');
+test('登入環境與提示，LINE 連結保留其他參數和片段', () => {
+    for (const agent of ['Line/15', 'Mobile Line/14.0']) assert.equal(embeddedBrowser(agent), 'line');
+    for (const agent of ['FBAN/FBIOS', 'FB_IAB/MESSENGER', 'Instagram', 'MicroMessenger', 'Android 13; wv)',
+        'Android Version/4.0 Chrome/100', 'Messenger']) assert.equal(embeddedBrowser(agent), 'embedded');
+    for (const agent of ['Android Chrome/125', 'iOS Safari', 'Firefox/121']) assert.equal(embeddedBrowser(agent), null);
+    assert.equal(externalLink('https://example.org/chess/?x=1#play'), 'https://example.org/chess/?x=1&openExternalBrowser=1#play');
+    for (const code of ['auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/user-cancelled']) {
+        assert.equal(loginProblem({ code }), '');
     }
+    assert.match(loginProblem({ code: 'auth/popup-blocked' }), /彈出/);
+    assert.match(loginProblem({ code: 'auth/network-request-failed' }), /網路/);
+    const message = '瀏覽器無法儲存登入資料，空間可能已滿或被封鎖。請調整設定後再試，或改用其他瀏覽器。';
+    assert.equal(loginProblem({ code: 'auth/web-storage-unsupported' }), message);
+    assert.equal(loginProblem(new DOMException('Storage full', 'QuotaExceededError')), message);
+    assert.match(loginProblem({}), /稍後/);
 });
 
-test('觀戰者重連仍在觀戰，不能重置牌桌，離開只移除自己', () => {
-    const room = { ...playing, spectators: [watcher] };
-    assert.equal(findRoom([room], watcher.id), room);
-    assert.equal(returnToWaiting(room, room, watcher.id), undefined);
-    assert.deepEqual(leaveMember(room, room, watcher.id), playing);
-    const next = { ...room, activeGameId: 'new' };
-    assert.deepEqual(leaveMember(next, room, watcher.id), { ...next, spectators: [] });
-    assert.equal(leaveMember({ ...playing, players: [host, watcher] }, room, watcher.id), undefined);
+test('網站儲存被封鎖或操作失敗時，讀取回傳空值，寫入和刪除不會中斷操作', t => {
+    const fail = () => { throw new DOMException('Storage disabled', 'SecurityError'); };
+    for (const name of ['localStorage', 'sessionStorage'] as const) {
+        const original = Object.getOwnPropertyDescriptor(globalThis, name);
+        t.after(() => {
+            if (original) Object.defineProperty(globalThis, name, original);
+            else Reflect.deleteProperty(globalThis, name);
+        });
+        for (const descriptor of [{ get: fail }, { value: { getItem: fail, setItem: fail, removeItem: fail } }]) {
+            Object.defineProperty(globalThis, name, { configurable: true, ...descriptor });
+            writeStorage(name, 'test', 'on');
+            assert.equal(readStorage(name, 'test'), null);
+            writeStorage(name, 'test', null);
+        }
+    }
+    setKickedPlayer('A');
+    assert.equal(getKickedPlayer(), null);
+    setKickedPlayer(null);
 });
 
-test('等待室有空位時可從觀戰入座，玩家名單不會重複', () => {
-    const room = { ...waiting, players: [host], spectators: [watcher], password: '123' };
-    const seated = enterRoom(room, watcher);
-    assert.ok(typeof seated !== 'string');
-    assert.deepEqual(seated.players, [host, roomMember(watcher)]);
-    assert.deepEqual(seated.spectators, []);
-    assert.equal(enterRoom(seated, watcher), seated);
-    assert.equal(findRoom([room, seated], watcher.id), seated);
+test('分頁儲存寫滿後仍能讀取及清除接手標記，無法保存新標記時不丟錯', t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+        else Reflect.deleteProperty(globalThis, 'sessionStorage');
+    });
+    const data = new Map<string, string>();
+    let full = false;
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem(key: string, value: string) {
+            if (full) throw new DOMException('Storage full', 'QuotaExceededError');
+            data.set(key, value);
+        },
+        removeItem: (key: string) => data.delete(key),
+    } });
+    setKickedPlayer('A');
+    full = true;
+    assert.equal(getKickedPlayer(), 'A');
+    setKickedPlayer(null);
+    assert.equal(getKickedPlayer(), null);
+    setKickedPlayer('B');
+    assert.equal(getKickedPlayer(), null);
 });
 
-test('開局前比對房主、名單、設定和準備狀態，同時觀戰不影響開局', () => {
-    const launch = (fresh: Room) => publishGame(fresh, waiting, host.id, 'match');
-    const watchers = [watcher];
-    assert.deepEqual(launch({ ...waiting, spectators: watchers }), { ...playing, spectators: watchers });
-    assert.equal(launch({ ...waiting, hostId: guest.id }), undefined);
-    assert.equal(launch({ ...waiting, players: [host, { ...guest, isReady: false }] }), undefined);
-    assert.equal(launch({ ...waiting, players: [host, watcher] }), undefined);
-    assert.equal(launch({ ...waiting, options: { clock: 'rapid' } }), undefined);
-    assert.equal(launch({ ...waiting, fillWithBots: true }), undefined);
-    assert.equal(launch(playing), undefined);
+test('依時間再依 ID 排位，最新戰績、等待室與對局超額、觀戰和缺少名單', () => {
+    const r = room();
+    assert.equal(r.name, 'A 的房間');
+    assert.equal(r.status, 'waiting');
+    assert.deepEqual(r.players.map(p => p.id), ['A', 'B']);
+    assert.equal(r.players[1].wins, 3);
+    assert.equal(overflow(r, 'C'), true);
+    assert.equal(findRoom([r], 'C'), null);
+    assert.equal(findRoom([r], 'D'), r);
+    const active = room(playing);
+    assert.equal(active.activeGameId, 'r/g');
+    assert.equal(active.status, 'playing');
+    assert.deepEqual(active.players.map(p => p.id), ['A', 'C']);
+    assert.equal(overflow(active, 'B'), true);
+    assert.equal(room({ ...playing, match: { ...match, ended: 'g' } }).status, 'ended');
+    assert.equal(composeRooms({ r: playing }, {}, {})[0].players.length, 0);
+    const [left] = composeRooms({ r: playing }, { r: { C: player(2) } }, {});
+    assert.deepEqual(left.players.map(p => p.id), ['C']);
+    assert.match(rematchSeats(left, active.players)[0].id, /^bot_/);
 });
 
-test('梭哈切回自動桌位時恢復人數範圍，只有變更規則才會清除準備狀態', () => {
-    const fixed = { ...waiting, gameType: 'show_hand' as const, options: { seats: '2' } };
-    const defaults = { minPlayers: 2, maxPlayers: 6 };
-    const same = changeSettings(fixed, fixed.options, false, 2, defaults);
-    assert.equal(same?.players[1].isReady, true);
-    const flexible = changeSettings(fixed, { seats: 'auto' }, false, null, defaults);
-    assert.equal(flexible?.minPlayers, 2);
-    assert.equal(flexible?.maxPlayers, 6);
-    assert.equal(flexible?.players[1].isReady, false);
-    assert.equal(changeSettings(fixed, fixed.options, true, 2, defaults)?.players[1].isReady, false);
-    const crowded = { ...fixed, players: [host, guest, watcher] };
-    assert.equal(changeSettings(crowded, fixed.options, false, 2, defaults), undefined);
+test('改設定或回等待室後舊準備標記失效。舊的請出時間不影響再加入', () => {
+    assert.equal(readyMark(room()), '0:');
+    assert.equal(room().players[1].isReady, true);
+    for (const next of [{ ...waiting, rev: 1 }, { ...waiting, closed: 'g' }, playing]) {
+        assert.equal(room(next).players[1].isReady, false);
+    }
+    assert.equal(readyMark({ rev: 3, closed: 'g' }), '3:g');
+    assert.equal(removalNotice(room(), undefined, 'B'), '房間已經關閉');
+    assert.match(removalNotice(room(), room({ ...waiting, kicked: { B: 2 } }), 'B'), /離線太久/);
+    assert.match(removalNotice(room(), room({ ...waiting, kicked: { B: 3 } }), 'B'), /請出/);
 });
 
-test('延遲送到的上一局退桌、回房或再戰不會影響下一盤', () => {
-    const next = { ...playing, activeGameId: 'next' };
-    assert.equal(returnToWaiting(next, playing, host.id), undefined);
-    assert.equal(leaveMember(next, playing, host.id), undefined);
-    assert.equal(publishGame(next, playing, host.id, 'duplicate'), undefined);
-    const reset = returnToWaiting(playing, playing, guest.id);
-    assert.deepEqual(reset, { ...waiting, players: [roomMember(host), roomMember(guest)] });
-    assert.equal(leaveMember(playing, waiting, host.id), undefined);
+test('房主離開交棒，觀戰者只移除自己，最後一人同時刪房', () => {
+    assert.deepEqual(leavePatch(room(), 'A'), { 'rooms/r/hostId': 'B', 'members/r/A': null });
+    assert.deepEqual(leavePatch(room(playing), 'D'), { 'members/r/D': null });
+    const [last] = composeRooms({ r: waiting }, { r: { D: members.D } }, users);
+    const patch = leavePatch(last, 'D');
+    assert.equal(Object.keys(patch).length, 8);
+    assert.equal(patch['members/r/D'], null);
+    assert.equal(patch['rooms/r'], null);
 });
 
-test('切換房主時保留原局與玩家席位，再戰只以電腦補已離開的位置', () => {
-    const users = { ...both, [host.id]: offline };
-    assert.equal(sweepRoom(playing, users, HOST_AWAY_MS - 1), undefined);
-    const transferred = sweepRoom(playing, users, HOST_AWAY_MS);
-    assert.deepEqual(transferred, { ...playing, hostId: guest.id });
-    assert.ok(transferred);
-    assert.equal(sweepRoom(transferred, both, MEMBER_AWAY_MS), undefined);
-    assert.equal(findRoom([transferred], host.id)?.activeGameId, 'match');
-    const left = leaveMember(transferred, playing, host.id);
-    assert.ok(left);
-    const seats = rematchSeats(left, playing.players);
-    assert.match(seats[0].id, /^bot_/);
-    assert.equal(seats[1].id, guest.id);
+test('房主關房逐一移除自己、觀戰者與開局後沒有座位的玩家', () => {
+    const present = { A: members.A, D: members.D };
+    const [lobby] = composeRooms({ r: waiting }, { r: present }, users);
+    const [active] = composeRooms({ r: playing }, { r: { ...present, B: members.B } }, users);
+    const patch = {
+        'rooms/r': null, 'members/r/A': null, 'members/r/D': null, 'games/r': null,
+        'chat/r': null, 'secrets/r': null, 'knocks/r': null, 'voice/r': null, 'results/r': null,
+    };
+    assert.deepEqual(leavePatch(lobby, 'A'), patch);
+    assert.deepEqual(leavePatch(active, 'A'), { ...patch, 'members/r/B': null });
 });
 
-test('等待、觀戰和對局中的離線寬限期各自生效，不會提早清除新房間', () => {
-    const users = { ...both, [watcher.id]: offline };
-    const room = { ...playing, spectators: [watcher] };
-    assert.equal(sweepRoom(room, users, MEMBER_AWAY_MS - 1), undefined);
-    assert.deepEqual(sweepRoom(room, users, MEMBER_AWAY_MS), playing);
-    const missing = { [host.id]: offline, [guest.id]: offline };
-    assert.equal(sweepRoom(waiting, missing, MEMBER_AWAY_MS), null);
-    assert.equal(sweepRoom(playing, missing, ROOM_ABANDONED_MS - 1), undefined);
-    assert.equal(sweepRoom(playing, missing, ROOM_ABANDONED_MS), null);
-    assert.equal(sweepRoom({ ...waiting, createdAt: ROOM_ABANDONED_MS }, {}, ROOM_ABANDONED_MS + 1), undefined);
-    assert.equal(playersAwayFor(playing, { ...missing, [guest.id]: live }, ROOM_ABANDONED_MS), 0);
+test('離線接手只能填自己，依順位延後。新房與尚在線的玩家不能提早清理', () => {
+    const r = room({ ...waiting, maxPlayers: 3 });
+    const away = { ...users, A: offline };
+    assert.equal(sweepRoom(r, away, HOST_AWAY_MS, 'B'), undefined);
+    assert.deepEqual(sweepRoom(r, away, HOST_AWAY_MS + 2000, 'B'), { 'rooms/r/hostId': 'B' });
+    assert.equal(sweepRoom(r, away, HOST_AWAY_MS + 2000, 'C'), undefined);
+    assert.deepEqual(sweepRoom(r, away, HOST_AWAY_MS + TAKEOVER_STEP + 2000, 'C'), { 'rooms/r/hostId': 'C' });
+    assert.equal(sweepRoom(r, away, HOST_AWAY_MS + 9000, 'D'), undefined);
+    const absent = room({ ...waiting, hostId: 'missing' });
+    assert.equal(sweepRoom(absent, users, 12000, 'B', 10000), undefined);
+    assert.deepEqual(sweepRoom(absent, users, 15000, 'B', 10000), { 'rooms/r/hostId': 'B' });
+    assert.equal(sweepRoom({ ...r, createdAt: 99999 }, {}, 100000, 'D'), undefined);
+    assert.equal(playersAwayFor(r, away, 999999), 0);
+});
+
+test('重連時自己仍顯示逾時，整理不能代替本人離房或房主關房', () => {
+    const [r] = composeRooms({ r: waiting }, { r: { A: members.A, D: members.D } }, users);
+    const now = MEMBER_AWAY_MS + 2000;
+    assert.equal(sweepRoom(r, { A: live, D: offline }, now, 'D'), undefined);
+    assert.equal(sweepRoom(r, { A: offline, D: offline }, now, 'A'), undefined);
+    assert.deepEqual(sweepRoom(r, { A: live, D: offline }, now, 'A'), { 'members/r/D': null });
+});
+
+test('空名單等待房間建立滿一分鐘和時鐘餘裕，避免清掉剛建立的房間', () => {
+    const createdAt = 123456;
+    const [empty] = composeRooms({ r: { ...waiting, createdAt } }, {}, users);
+    const limit = createdAt + MEMBER_AWAY_MS + 1500;
+    assert.equal(sweepRoom(empty, users, createdAt, '外'), undefined);
+    assert.equal(sweepRoom(empty, users, limit - 1, '外'), undefined);
+    const patch = sweepRoom(empty, users, limit, '外');
+    assert.ok(patch);
+    assert.equal(patch['rooms/r'], null);
+    assert.equal(Object.keys(patch).length, 7);
+});
+
+test('逐人清除等待室與觀戰名單，對局中十分鐘才清，全部逾時才一併刪房', () => {
+    const away = { A: live, B: offline, C: offline, D: offline };
+    assert.equal(sweepRoom(room(), away, MEMBER_AWAY_MS, 'A'), undefined);
+    assert.deepEqual(sweepRoom(room(), away, MEMBER_AWAY_MS + 2000, 'A'),
+        { 'members/r/B': null, 'members/r/C': null, 'members/r/D': null });
+    assert.deepEqual(sweepRoom(room(playing), away, ROOM_ABANDONED_MS, 'A'), { 'members/r/D': null });
+    const patch = sweepRoom(room(playing), {}, ROOM_ABANDONED_MS + 2000, '外');
+    assert.ok(patch);
+    assert.equal(patch['rooms/r'], null);
+    assert.equal(patch['members/r'], undefined);
+    assert.equal(Object.keys(patch).length, 11);
+});
+
+test('真人勝負、認輸與離線計分同時包含雙方最後一盤，和棋與電腦不計分', () => {
+    const start = createGomoku(room().players, {}, 0);
+    assert.equal(scorePatch('r/g', start), undefined);
+    assert.equal(scorePatch('r/g', finish(start, null, 'agreed', 1)), undefined);
+    assert.equal(scorePatch('r/g', finish(createGomoku([{ id: 'bot_1', name: '電腦' }, { id: 'A', name: 'A' }], {}, 0), 0, 'five', 1)), undefined);
+    const last = { room: 'r', game: 'g' };
+    for (const reason of ['resign', 'abandon', 'five'] as const) {
+        assert.deepEqual(scorePatch('r/g', finish(start, 1, reason, 1)), {
+            'results/r/g': { winner: 'B', loser: 'A', reason },
+            'users/B/wins': increment(1), 'users/A/losses': increment(1),
+            'users/B/last': last, 'users/A/last': last,
+            ...(reason === 'resign' ? { 'users/A/surrenders': increment(1) } : {}),
+            ...(reason === 'abandon' ? { 'users/A/runaways': increment(1) } : {}),
+        });
+    }
+    assert.ok(alreadyScored(last, 'r/g'));
+    assert.ok(!alreadyScored(last, 's/g'));
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import { ref, runTransaction, serverTimestamp } from 'firebase/database';
+import { serverTimestamp } from 'firebase/database';
 import { nextTurnStamp, tableTurnStart } from '../utils/tableClock';
+import { transactGame } from '../firebase/gameSync';
 import { db } from '../firebase/config';
 import { setMatchStatus } from '../firebase/setMatchStatus';
 import type { MahjongGameState } from '../types';
@@ -48,7 +49,7 @@ export async function commitMahjongAction(
 ): Promise<MahjongGameState | null> {
     const run: { before?: MahjongGameState; after?: MahjongGameState } = {};
     try {
-        const result = await runTransaction(ref(db, `games/${gameId}`), (current: unknown) => {
+        const result = await transactGame(db, gameId, (current: unknown) => {
             run.before = undefined;
             run.after = undefined;
             if (!current) return current; // 本機還沒有資料：SDK 會拿伺服器上的值重試
@@ -63,7 +64,7 @@ export async function commitMahjongAction(
         // 房間狀態跟著「一將」走：局與局之間仍是進行中（大廳顯示觀戰），整將打完才算結束
         const matchOver = (s: MahjongGameState) => s.gameStatus === 'ended' && getNextRoundInfo(s).matchOver;
         if (roomId && matchOver(before) !== matchOver(after)) {
-            await setMatchStatus(roomId, gameId, matchOver(after) ? 'ended' : 'playing');
+            await setMatchStatus(db, roomId, gameId, matchOver(after) ? 'ended' : 'playing');
         }
         return after;
     } catch (err) {

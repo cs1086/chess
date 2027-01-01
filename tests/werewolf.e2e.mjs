@@ -2,6 +2,7 @@
 // 狼人殺：電腦補位開局、預設不計時與不開放觀戰、手機版面、觀戰的上帝視角、
 // 兩位真人和電腦打完整局（夜晚行動、上警、發言、投票、遺言）、再來一局、中途離開由電腦接手、
 // 語音（按住說話：只有輪到發言的人送得出聲音、其他人收得到；關掉再開、重新載入後重新連線）。
+import { ui, signIn, blockGameStorage } from './login.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -9,11 +10,11 @@ import { mkdir } from 'node:fs/promises';
 const output = 'tests/.build/screens';
 await mkdir(output, { recursive: true });
 // 假的麥克風和自動允許權限；本機測試用真實的區域網路位址連線（不用 mDNS）
+await ui.reset();
 const browser = await chromium.launch({
     channel: 'chrome', headless: true,
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-features=WebRtcHideLocalIpsWithMdns'],
 });
-const url = 'http://127.0.0.1:5390/chess/';
 const stamp = Date.now().toString(36);
 const desktop = { width: 1280, height: 800 };
 const phone = { width: 390, height: 844 };
@@ -27,11 +28,7 @@ async function player(id, viewport = desktop) {
     page.setDefaultTimeout(8500);
     page.on('pageerror', e => { errors.push(e); console.error(id, e.message); });
     page.on('console', m => { if (m.type() === 'error') console.error(id, m.text().slice(0, 300)); });
-    await page.goto(url);
-    await page.locator('[data-emulator]').waitFor();
-    await page.getByLabel('玩家 ID').fill(id + stamp);
-    await btn(page, '進入大廳').click();
-    await page.getByRole('heading', { name: '遊戲大廳' }).waitFor();
+    await signIn(page, id + stamp);
     return page;
 }
 
@@ -65,17 +62,17 @@ async function act(p, name, said, snapped = new Set()) {
     try {
         if (await btn(panel, '先點選目標').count() || await btn(panel, '先點選座位').count()) {
             await snap(await btn(panel, '先點選目標').count() ? 'night' : 'vote');
-            if (await btn(panel, '空守').count()) return press('空守');
+            if (await btn(panel, '空守').count()) return await press('空守');
             if (await pickSeat()) {
                 const go = panel.getByRole('button', { name: /^(擊殺|查驗|守護|投給) \d+ 號$/ }).first();
                 await go.click({ timeout: 1500 });
                 return 'target';
             }
         }
-        if (await btn(panel, '都不用').count()) { await snap('witch'); return press('都不用'); }
+        if (await btn(panel, '都不用').count()) { await snap('witch'); return await press('都不用'); }
         if (await has('上警')) {
             const mine = await panel.getByText(/你選擇/).count();
-            if (!mine) { await snap('signup'); return press(name === 'host' ? '上警' : '不上警'); }
+            if (!mine) { await snap('signup'); return await press(name === 'host' ? '上警' : '不上警'); }
         }
         if (await has('結束發言')) {
             const text = `${name} 第 ${said.length + 1} 次發言：我是好人。`;
@@ -84,7 +81,7 @@ async function act(p, name, said, snapped = new Set()) {
             await p.locator('.ww-bubble.is-mine').filter({ hasText: text }).waitFor();
             said.push(text);
             await snap('speech');
-            return press('結束發言');
+            return await press('結束發言');
         }
         const order = panel.getByRole('button', { name: /^從 \d+ 號開始/ }).first();
         if (await order.count()) { await snap('order'); await order.click({ timeout: 1500 }); return 'order'; }
@@ -93,10 +90,11 @@ async function act(p, name, said, snapped = new Set()) {
             const text = `${name} 的遺言`;
             await p.getByLabel('發言內容').fill(text);
             await btn(p, '送出發言').click({ timeout: 1500 });
+            await p.locator('.ww-bubble.is-mine').filter({ hasText: text }).waitFor();
             said.push(text);
-            return press('結束遺言');
+            return await press('結束遺言');
         }
-        if (await has('完成')) return press('完成');
+        if (await has('完成')) return await press('完成');
     } catch {
         // 局面剛好變了（電腦先動、換階段）：下一輪再看
     }
@@ -128,6 +126,7 @@ async function solo() {
     const p = await player('wolf');
     let eye;
     try {
+        await blockGameStorage(p);
         await shot(p, 'lobby');
         await btn(p, '狼人殺').click();
         const form = p.getByRole('dialog');
@@ -148,6 +147,10 @@ async function solo() {
         const mine = await card.locator('[data-role-art]').getAttribute('data-role-art');
         assert.ok(mine, '發身分時有角色圖');
         await btn(card, '我知道了').click();
+        await card.waitFor({ state: 'hidden' });
+        const voiceOn = p.getByRole('button', { name: /語音開啟中/ });
+        await voiceOn.click();
+        await btn(p, '語音已關閉，點一下開啟').waitFor();
         assert.equal(await p.locator('.ww-seat').count(), 12);
         assert.equal(await p.locator('.ww-seat.is-me [data-role-art]').getAttribute('data-role-art'), mine, '自己的座位翻開自己的角色圖');
         const mates = await p.locator('.ww-seat.is-mate').count();
@@ -170,11 +173,13 @@ async function solo() {
         await p.keyboard.press('Escape');
         await p.getByRole('dialog').waitFor({ state: 'hidden' });
 
-        // 手機：重新載入後回到同一局
+        // 儲存被封鎖，重新載入同一局時仍會顯示身分牌，語音回到預設開啟。
         await p.setViewportSize(phone);
         await p.reload();
         await p.locator('.ww-root').waitFor();
-        await closeRoleCard(p);
+        await btn(card, '我知道了').click();
+        await card.waitFor({ state: 'hidden' });
+        await voiceOn.waitFor();
         assert.equal(await p.locator('.ww-seat').count(), 12);
         await shot(p, 'phone');
 
@@ -394,12 +399,14 @@ async function voice() {
             await sleep(250);
         }
         assert.ok(checked.size >= 1, '至少一位真人輪到發言並用語音說話');
-        await btn(c, '離開').click();
-        await btn(c.getByRole('alertdialog'), '離開').click();
         const result = a.getByRole('dialog', { name: '遊戲結束' });
         if (await result.isVisible()) {
+            // 結算視窗開啟時，觀戰者從視窗離開，不會出現中途離開的確認框。
+            await btn(c.getByRole('dialog', { name: '遊戲結束' }), '離開觀戰').click();
             await btn(result, '回到房間').click();
         } else {
+            await btn(c, '離開').click();
+            await btn(c.getByRole('alertdialog'), '離開').click();
             await btn(b, '離開').click();
             await btn(b.getByRole('alertdialog'), '離開').click();
             await btn(b, '建立房間').waitFor();

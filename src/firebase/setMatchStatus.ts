@@ -1,12 +1,15 @@
-import { ref, runTransaction } from 'firebase/database';
-import type { Room } from '../types';
-import { db } from './config';
+import { ref, runTransaction, set, type Database } from 'firebase/database';
+import { denied } from './accounts';
 
-/** 斷線期間送出的舊局結果不可覆寫已重新開局、回等待室或已關閉的房間。 */
-export async function setMatchStatus(roomId: string, gameId: string, status: 'playing' | 'ended') {
-    await runTransaction(ref(db, `rooms/${roomId}`), (room: Room | null) => {
-        if (!room) return room;
-        if (room.activeGameId !== gameId || room.status === 'waiting' || room.status === status) return;
-        return { ...room, status };
-    });
+/** 設定時由規則比對當局，取消時用交易比對原本的結算標記。 */
+export async function setMatchStatus(db: Database, roomId: string, gameId: string, status: 'playing' | 'ended') {
+    const [r, g] = gameId.split('/');
+    if (r !== roomId || !g) return;
+    const ended = ref(db, 'v2/rooms/' + r + '/match/ended');
+    try {
+        if (status === 'ended') await set(ended, g);
+        else await runTransaction(ended, old => old === null || old === g ? null : undefined, { applyLocally: false });
+    } catch (error) {
+        if (!denied(error)) throw error;
+    }
 }

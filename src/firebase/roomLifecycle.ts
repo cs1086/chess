@@ -1,105 +1,79 @@
-import type { Room, UserProfile } from '../types';
+import type { Member, Room, UserProfile } from '../types';
+import { GAME_CONFIGS } from '../utils/gameConfig';
+import { zeroStats } from './accounts';
 
-const toUserList = (v: unknown): UserProfile[] =>
-    (Array.isArray(v) ? v.filter(Boolean) : v && typeof v === 'object' ? Object.values(v) : []) as UserProfile[];
+export type RoomData = Omit<Room, 'id' | 'players' | 'spectators' | 'members' | 'name' | 'status' | 'activeGameId'> & {
+    match?: { gameId: string; seats: Record<string, true>; ended?: string; prev?: string };
+};
+type ProfileData = Omit<UserProfile, 'id' | 'name'>;
+export type Users = Record<string, ProfileData>;
+export type Members = Record<string, Record<string, Member>>;
 
-/** Firebase 會省略空陣列、把部分陣列存成物件。 */
-export function normalizeRoom(room: Room): Room {
-    return { ...room, players: toUserList(room.players), spectators: toUserList(room.spectators) };
+export const readyMark = (room: Pick<Room, 'rev' | 'closed'>) => room.rev + ':' + (room.closed ?? '');
+
+export function sortedMembers(members: Room['members']) {
+    // 固定用字碼比較，避免不同裝置的語系改變同一毫秒入座的順位。
+    return Object.entries(members).filter(([, m]) => m)
+        .sort(([a, x], [b, y]) => x.at - y.at || (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** 不把登入工作階段和上一盤的 ID 複製到房間裡。 */
-export function roomMember(user: UserProfile): UserProfile {
-    const member = { ...user, isReady: false };
-    delete member.sessionId;
-    delete member.activeGameId;
-    return member;
+export function composeRooms(data: Record<string, RoomData>, lists: Members, users: Users): Room[] {
+    const rooms: Room[] = [];
+    for (const [id, entry] of Object.entries(data)) {
+        if (!entry || !Object.hasOwn(GAME_CONFIGS, entry.gameType) || !entry.hostId) continue;
+        const { match, ...room } = entry;
+        const members = lists[id] ?? {};
+        const players: UserProfile[] = [], spectators: UserProfile[] = [];
+        for (const [key, member] of sortedMembers(members)) {
+            const profile = Object.hasOwn(users, key) ? users[key] : null;
+            const player = {
+                ...(profile || { ...zeroStats, isOnline: false, lastOnline: 0 }),
+                id: key, name: key, isReady: !match && member.ready === readyMark(room),
+            };
+            if (member.role === 'watch') spectators.push(player);
+            else if (match ? match.seats[key] === true : players.length < room.maxPlayers) players.push(player);
+        }
+        rooms.push({
+            ...room, id, members, players, spectators, name: room.hostId + ' 的房間',
+            status: !match ? 'waiting' : match.ended === match.gameId ? 'ended' : 'playing',
+            activeGameId: match ? id + '/' + match.gameId : undefined,
+        });
+    }
+    return rooms;
 }
 
 export function findRoom(rooms: Room[], userId: string) {
-    // 舊版可能同時留有觀戰和玩家記錄，優先接回自己有座位的對局。
     return rooms.find(r => r.players.some(p => p.id === userId))
         ?? rooms.find(r => r.spectators.some(p => p.id === userId))
         ?? null;
 }
 
-/** 房間標題若是預設的房主名稱，交棒時一併更新，保留自訂名稱。 */
-export function hostChange(room: Room, hostId: string) {
-    const previous = room.players.find(p => p.id === room.hostId);
-    const next = room.players.find(p => p.id === hostId);
-    if (previous && next && room.name === `${previous.name} 的房間`) {
-        return { hostId, name: `${next.name} 的房間` };
-    }
-    return { hostId };
+export function overflow(room: Room, id: string) {
+    return room.members[id]?.role === 'player' && !room.players.some(p => p.id === id);
 }
 
-/** 一次交易決定要入座還是觀戰。若房主剛好開局，就不能把晚到的人加入玩家名單。 */
-export function enterRoom(room: Room, user: UserProfile, password?: string, watchOnly = false): Room | string {
-    const watching = room.spectators.some(p => p.id === user.id);
-    if (room.players.some(p => p.id === user.id)) return room;
-    if (room.password && room.password !== password && !watching) return '密碼錯誤';
-    const watch = watchOnly || room.status !== 'waiting' || room.players.length >= room.maxPlayers;
-    if (watch && !room.allowSpectators) {
-        return room.status === 'waiting' && !watchOnly ? '房間已滿' : '這個房間不開放觀戰';
-    }
-    if (watch && watching) return '目前沒有空位';
-    const kicked = { ...room.kicked };
-    delete kicked[user.id];
-    const member = roomMember(user);
-    if (watch) return { ...room, kicked, spectators: [...room.spectators, member] };
-    return {
-        ...room, kicked,
-        players: [...room.players, member],
-        spectators: room.spectators.filter(s => s.id !== user.id),
-    };
+export function removalNotice(before: Room, after: Room | undefined, id: string) {
+    if (!after) return '房間已經關閉';
+    return (after.kicked?.[id] ?? 0) > before.members[id].at ? '你已被房主請出房間' : '你離線太久，已被移出房間';
 }
 
-/** 限定離開自己看到的那一盤。觀戰者可跨局離開，永遠不能影響座位。 */
-export function leaveMember(room: Room, seen: Room, userId: string): Room | null | undefined {
-    const seated = room.players.some(p => p.id === userId);
-    if (seated && (room.activeGameId !== seen.activeGameId || !seen.players.some(p => p.id === userId))) return;
-    const players = room.players.filter(p => p.id !== userId);
-    const spectators = room.spectators.filter(p => p.id !== userId);
-    if (!players.length) return null;
-    return { ...room, players, spectators, ...hostChange(room, room.hostId === userId ? players[0].id : room.hostId) };
+export const collections = ['rooms', 'members', 'games', 'chat', 'secrets', 'knocks', 'voice', 'results'];
+export function removeRoom(id: string, memberIds: string[]): Record<string, null> {
+    const patch = Object.fromEntries(collections.filter(key => key !== 'members').map(key => [key + '/' + id, null]));
+    for (const key of memberIds) patch['members/' + id + '/' + key] = null;
+    return patch;
 }
 
-export function sameSettings(room: Room, seen: Room) {
-    if (room.fillWithBots !== seen.fillWithBots || room.minPlayers !== seen.minPlayers || room.maxPlayers !== seen.maxPlayers) return false;
-    const keys = new Set([...Object.keys(room.options ?? {}), ...Object.keys(seen.options ?? {})]);
-    for (const key of keys) if (room.options?.[key] !== seen.options?.[key]) return false;
-    return true;
-}
-
-/** 固定人數切回彈性桌時，還原此遊戲的上下限。規則變更後所有成員須重新確認。 */
-export function changeSettings(room: Room, options: Room['options'], fillWithBots: boolean, size: number | null,
-    defaults: Pick<Room, 'minPlayers' | 'maxPlayers'>): Room | undefined {
-    const next = {
-        ...room, fillWithBots,
-        minPlayers: size ?? defaults.minPlayers,
-        maxPlayers: size ?? defaults.maxPlayers,
-        ...(options ? { options } : {}),
-    };
-    if (room.players.length > next.maxPlayers) return;
-    if (!sameSettings(next, room)) next.players = room.players.map(p => ({ ...p, isReady: false }));
-    return next;
-}
-
-/** 完成開局前再確認一次玩家、準備狀態、房主及設定；觀戰或聊天不會中斷開局。 */
-export function publishGame(room: Room, seen: Room, hostId: string, gameId: string): Room | undefined {
-    if (room.hostId !== hostId || room.gameType !== seen.gameType || room.activeGameId !== seen.activeGameId) return;
-    if ((room.status === 'waiting') !== (seen.status === 'waiting')) return;
-    if (room.players.length !== seen.players.length || room.players.some((p, i) => p.id !== seen.players[i].id)) return;
-    if (room.status === 'waiting' && room.players.some(p => p.id !== hostId && !p.isReady)) return;
-    if (!sameSettings(room, seen)) return;
-    return { ...room, status: 'playing', activeGameId: gameId };
-}
-
-export function returnToWaiting(room: Room, seen: Room, userId: string): Room | undefined {
-    if (room.activeGameId !== seen.activeGameId || !room.players.some(p => p.id === userId)) return;
-    const next: Room = { ...room, status: 'waiting', players: room.players.map(p => ({ ...p, isReady: false })) };
-    delete next.activeGameId;
-    return next;
+export function leavePatch(room: Room, id: string): Record<string, string | null> {
+    const members = Object.keys(room.members);
+    const change: Record<string, string | null> = { ['members/' + room.id + '/' + id]: null };
+    if (room.hostId === id && room.members[id]?.role === 'player') {
+        const next = room.players.find(p => p.id !== id && p.isOnline)
+            ?? room.players.find(p => p.id !== id);
+        if (!next) return removeRoom(room.id, members);
+        change['rooms/' + room.id + '/hostId'] = next.id;
+    } else if (!members.some(key => key !== id)) return removeRoom(room.id, [id]);
+    return change;
 }
 
 type Seat = Pick<UserProfile, 'id' | 'name'>;

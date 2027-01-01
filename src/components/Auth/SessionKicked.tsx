@@ -14,7 +14,7 @@ export function SessionKicked({userId, onResume, onLogout}: SessionKickedProps) 
             <h1>已在其他裝置登入</h1>
             <p>「{userId}」正在其他分頁或裝置使用。選擇在這裡繼續，另一邊的連線就會中斷。</p>
             <button className="btn gold" onClick={onResume}>在這裡繼續</button>
-            <button className="btn" onClick={onLogout}>換個 ID 登入</button>
+            <button className="btn" onClick={onLogout}>登出並切換 Google 帳號</button>
         </section>
     </main>;
 }

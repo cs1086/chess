@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 
 const emulator = import.meta.env.DEV && import.meta.env.VITE_DB_EMULATOR_PORT;
-const databaseURL = import.meta.env.VITE_FIREBASE_DATABASE_URL as string | undefined;
+const databaseURL = emulator ? 'http://127.0.0.1:' + emulator : import.meta.env.VITE_FIREBASE_DATABASE_URL as string | undefined;
+
+function permissionDenied(body: string) {
+    try { return JSON.parse(body)?.error === 'Permission denied'; }
+    catch { return body.trim() === 'Permission denied'; }
+}
 
 function deactivated(body: string): boolean {
     // Firebase REST 通常回傳 { error: "…" }，也接受相同的純文字訊息。
@@ -21,7 +26,7 @@ export function useDatabaseHealth(connected: boolean | null): boolean {
     const [disabled, setDisabled] = useState(false);
 
     useEffect(() => {
-        if (!waiting || emulator || !databaseURL) return;
+        if (!waiting || !databaseURL) return;
         const base = databaseURL.replace(/\/+$/, '');
         let confirmed = false;
         let stopped = false;
@@ -32,7 +37,7 @@ export function useDatabaseHealth(connected: boolean | null): boolean {
             request = controller;
             const timeout = window.setTimeout(() => controller.abort(), 8000);
             try {
-                const response = await fetch(`${base}/users/chessConnectionProbe_${Date.now()}.json`, {
+                const response = await fetch(`${base}/v2/version/probe.json${emulator ? '?ns=demo-chess-ui' : ''}`, {
                     method: 'GET', cache: 'no-store', credentials: 'omit', signal: controller.signal,
                 });
                 const body = await response.text();
@@ -40,8 +45,8 @@ export function useDatabaseHealth(connected: boolean | null): boolean {
                 if (response.status === 423 && deactivated(body)) {
                     confirmed = true;
                     setDisabled(true);
-                } else if (confirmed && response.status === 200 && body.trim() === 'null') {
-                    // 只有成功讀取不存在的節點才證明資料庫已恢復。排除代理伺服器的登入頁等回應。
+                } else if (confirmed && response.status === 401 && permissionDenied(body)) {
+                    // 匿名探測預期會被拒絕，其他錯誤或代理頁面不代表已恢復。
                     window.location.reload();
                     return;
                 }

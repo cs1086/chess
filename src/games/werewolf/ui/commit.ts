@@ -1,4 +1,5 @@
-import { push, ref, runTransaction, serverTimestamp } from 'firebase/database';
+import { serverTimestamp } from 'firebase/database';
+import { transactGame, postGameChat } from '../../../firebase/gameSync';
 import { db } from '../../../firebase/config';
 import { setMatchStatus } from '../../../firebase/setMatchStatus';
 import { toFirebaseValue } from '../../../utils/firebaseValue';
@@ -25,7 +26,7 @@ export async function commitWerewolfAction(
 ): Promise<WwState | null> {
     const run: { before?: WwState; after?: WwState } = {};
     try {
-        const result = await runTransaction(ref(db, `games/${gameId}/state`), (current: unknown) => {
+        const result = await transactGame(db, gameId + '/state', (current: unknown) => {
             run.before = undefined;
             run.after = undefined;
             if (!current) return current; // 本機還沒有資料：SDK 會拿伺服器上的值重試
@@ -38,7 +39,7 @@ export async function commitWerewolfAction(
         const { before, after } = run;
         if (!result.committed || !before || !after) return null;
         if (roomId && isMatchOver(before) !== isMatchOver(after)) {
-            await setMatchStatus(roomId, gameId, isMatchOver(after) ? 'ended' : 'playing');
+            await setMatchStatus(db, roomId, gameId, isMatchOver(after) ? 'ended' : 'playing');
         }
         return after;
     } catch (err) {
@@ -51,7 +52,7 @@ export async function commitWerewolfAction(
 export async function sendWerewolfChat(gameId: string, state: WwState, from: string, channel: WwChannel, text: string) {
     const content = text.trim().slice(0, CHAT_MAX);
     if (!content) return;
-    await push(ref(db, `games/${gameId}/chat`), {
+    await postGameChat(db, gameId, {
         from, channel, text: content, after: state.logSeq, at: serverTimestamp(), day: state.day,
     });
 }

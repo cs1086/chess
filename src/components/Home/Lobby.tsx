@@ -12,13 +12,12 @@ interface LobbyProps {
     onCreateRoom: CreateRoomModalProps['onCreate'];
     onJoinRoom: (roomId: string, password?: string, watch?: boolean) => void;
     onClearGames: () => void;
-    onClearUsers: () => void;
     onClearStats: () => void;
     onLogout: () => void;
     isAdmin: boolean;
 }
 
-export function Lobby({user, rooms, leaderboard, onCreateRoom, onJoinRoom, onClearGames, onClearUsers, onClearStats, onLogout, isAdmin}: LobbyProps) {
+export function Lobby({user, rooms, leaderboard, onCreateRoom, onJoinRoom, onClearGames, onClearStats, onLogout, isAdmin}: LobbyProps) {
     const [creating, create] = useState<GameType>();
     const [game, filter] = useState('');
     const [search, setSearch] = useState('');
@@ -27,7 +26,7 @@ export function Lobby({user, rooms, leaderboard, onCreateRoom, onJoinRoom, onCle
         [r.name, r.hostId, GAME_CONFIGS[r.gameType].name, ...r.players.map(p => p.name)]
             .some(s => s?.toLowerCase().includes(search.trim().toLowerCase())))
         .sort((a, b) => b.createdAt - a.createdAt);
-    const enter = (room: Room, watch: boolean) => room.password ? unlock({room, watch}) : onJoinRoom(room.id, undefined, watch);
+    const enter = (room: Room, watch: boolean) => room.locked ? unlock({room, watch}) : onJoinRoom(room.id, undefined, watch);
     const newRoom = () => create((game || 'chinese_dark_chess') as GameType);
     return <div className="club">
         <ClubHeader user={user} logout={onLogout} leaderboard={leaderboard}/>
@@ -62,7 +61,7 @@ export function Lobby({user, rooms, leaderboard, onCreateRoom, onJoinRoom, onCle
                         return <article className="panel" key={r.id}>
                             <div className="bar">
                                 <div className="row"><Piece game={r.gameType}/><div>
-                                    <h3>{GAME_CONFIGS[r.gameType].name.split(' ')[0]} {r.password && <Lock size={15}/>}</h3>
+                                    <h3>{GAME_CONFIGS[r.gameType].name.split(' ')[0]} {r.locked && <Lock size={15}/>}</h3>
                                     <p>{r.name || r.hostId}</p>
                                 </div></div>
                                 <span className={'tag' + (canJoin ? ' ready' : '')}>{canJoin ? '等待中' : r.status === 'playing' ? '對局中' : r.status === 'ended' ? '已結束' : '已滿座'}</span>
@@ -80,7 +79,6 @@ export function Lobby({user, rooms, leaderboard, onCreateRoom, onJoinRoom, onCle
             </section>
             {isAdmin && <div className="row admin">
                 <button className="btn" onClick={onClearGames}>清除遊戲</button>
-                <button className="btn" onClick={onClearUsers}>清除用戶</button>
                 <button className="btn" onClick={onClearStats}>重置戰績</button>
             </div>}
         </main>
@@ -91,7 +89,7 @@ export function Lobby({user, rooms, leaderboard, onCreateRoom, onJoinRoom, onCle
                 onJoinRoom(locked.room.id, String(new FormData(e.currentTarget).get('password')), locked.watch);
                 unlock(undefined);
             }}>
-                <label>{locked.room.name}<input aria-label="房間密碼" name="password" type="password" required autoFocus placeholder="房間密碼"/></label>
+                <label>{locked.room.name}<input aria-label="房間密碼" name="password" type="password" maxLength={64} required autoFocus placeholder="房間密碼"/></label>
                 <button className="btn gold">{locked.watch ? '進入觀戰' : '加入房間'}</button>
             </form>
         </Modal>}

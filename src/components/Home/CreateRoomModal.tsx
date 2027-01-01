@@ -47,7 +47,7 @@ export function CreateRoomModal({initial, onClose, onCreate}: CreateRoomModalPro
                 </div>}
                 <label>房間密碼 <small>選填</small>
                     <input type="password" placeholder="留空即可自由加入" autoComplete="new-password" value={password}
-                        maxLength={32} onChange={e => setPassword(e.target.value)}/>
+                        maxLength={64} onChange={e => setPassword(e.target.value)}/>
                 </label>
             </div>
             <div className="actions row">

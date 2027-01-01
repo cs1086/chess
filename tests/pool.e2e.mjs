@@ -1,9 +1,10 @@
+import { ui, url, signIn, landing, loginButton, controlConnection, blockGameStorage } from './login.mjs';
 import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
+await ui.reset();
 const browser = await chromium.launch({channel:'chrome',headless:true});
-const url = 'http://127.0.0.1:5390/chess/';
 const output = 'tests/.build/screens';
 await mkdir(output, {recursive:true});
 const run = Date.now().toString(36);
@@ -23,32 +24,9 @@ async function home(viewport, name) {
     const p = await browser.newPage({viewport});
     p.setDefaultTimeout(12000);
     p.on('pageerror', e => { errors.push(e); console.error(e.message); });
-    if (name === 'rack') {
-        let socket;
-        let offline = false;
-        await p.routeWebSocket(/^ws:\/\/127[.]0[.]0[.]1:\d+\/[.]ws/, ws => {
-            if (offline) { void ws.close(); return; }
-            socket = ws;
-            ws.connectToServer();
-        });
-        p.drop = async () => {
-            offline = true;
-            assert.ok(socket);
-            await p.context().setOffline(true);
-            await socket.close();
-        };
-        p.restore = async () => {
-            offline = false;
-            await p.context().setOffline(false);
-        };
-    }
-    await p.goto(url);
-    await p.locator('[data-emulator]').waitFor();
-    if (name) {
-        await p.getByLabel('玩家 ID').fill(name+run);
-        await btn(p,'進入大廳').click();
-        await p.getByRole('heading',{name:'遊戲大廳'}).waitFor();
-    }
+    if (name === 'rack') await controlConnection(p);
+    if (name) await signIn(p, name + run);
+    else await landing(p);
     return p;
 }
 
@@ -108,7 +86,7 @@ async function local() {
     await screen(p,'Wide');
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
-    await btn(p,'進入大廳').waitFor();
+    await btn(p,loginButton).waitFor();
     for (const width of [320,390,391,393]) {
         await p.setViewportSize({...phone,width});
         await p.goto(url+'?practice=pool');
@@ -121,19 +99,24 @@ async function local() {
     await btn(p,'同機雙人').waitFor();
     await btn(p,'離開').click();
     await btn(p.getByRole('dialog'),'離開').click();
-    await btn(p,'進入大廳').waitFor();
+    await btn(p,loginButton).waitFor();
     await p.close();
     console.log('單機電腦出桿、同機輪流與橫向操作通過');
 }
 
 async function computer() {
     const p = await home(desktop,'cpu');
+    await blockGameStorage(p);
     await btn(p,'撞球').click();
     const modal = p.getByRole('dialog');
     await modal.getByLabel('電腦補位').check();
     await btn(modal,'建立房間').click();
     await btn(p,'開始遊戲').click();
     await surface(p).waitFor();
+    const angle = p.locator('.pool-aim span');
+    const before = await angle.innerText();
+    await btn(p,'順時針微調').click();
+    assert.notEqual(await angle.innerText(), before);
     await weak(p);
     await shoot(p);
     await order(p,3);
@@ -141,7 +124,7 @@ async function computer() {
     await btn(p,'認輸並離開').click();
     await btn(p,'建立房間').waitFor();
     await p.close();
-    console.log('線上房間電腦補位與回擊通過');
+    console.log('網站儲存被封鎖時，線上撞球瞄準、出桿與電腦回擊通過');
 }
 
 async function match() {
@@ -201,7 +184,7 @@ async function match() {
     await c.reload();
     await c.getByText('觀戰中').waitFor();
     await a.restore();
-    await a.getByRole('dialog',{name:'連線狀態'}).waitFor({state:'hidden'});
+    await a.getByRole('dialog',{name:'連線狀態'}).waitFor({state:'hidden',timeout:20000});
     await Promise.all([a,b,c].map(p => order(p,3)));
     const snapshot = await balls(b);
     assert.ok(snapshot.length>0);
@@ -220,14 +203,53 @@ async function match() {
     await order(a,1);
     await btn(b,'離開').click();
     await btn(b,'認輸並離開').click();
+    await btn(b,'建立房間').waitFor();
     await a.getByText('你贏了！').waitFor();
     await btn(a.getByRole('dialog'),'離開').click();
     await btn(a,'建立房間').waitFor();
     console.log('雙人對決、旁觀權限、即時力道、犯規與自由球、玩家斷線重連、觀戰重載、球位一致、退場與再戰通過');
+    await c.close();
+    await removedOpponent(a,b);
+    await a.close();
+    await b.close();
+}
+
+async function removedOpponent(a,b) {
+    const host = 'rack' + run;
+    await btn(a,'撞球').click();
+    await btn(a.getByRole('dialog'),'建立房間').click();
+    await btn(b.getByRole('article').filter({hasText:host}),'加入房間').click();
+    await btn(b,'準備').click();
+    await btn(a,'開始遊戲').click();
+    await a.getByText('輪到你開球').waitFor();
+    await surface(b).waitFor();
+    const [id, room] = Object.entries(await ui.admin('v2/rooms')).find(([,r]) => r.hostId === host);
+    await a.drop();
+    await a.getByRole('heading',{name:'正在重新連線'}).waitFor();
+    await b.getByText('對方暫時離線',{exact:true}).waitFor();
+    const claim = btn(b,'對手已離開，申請獲勝');
+    assert.equal(await claim.count(),0);
+    await ui.admin('v2/members/' + id + '/' + host, null);
+    await a.restore();
+    await a.getByRole('dialog',{name:'連線狀態'}).waitFor({state:'hidden',timeout:20000});
+    await a.getByRole('heading',{name:'遊戲大廳'}).waitFor();
+    assert.equal(await ui.admin('v2/users/' + host + '/isOnline'), true);
+    await b.getByText('對方已離開',{exact:true}).waitFor();
+    await claim.waitFor();
+    await screen(b,'OpponentLeft');
+    await claim.click();
+    const result = b.getByRole('dialog');
+    await result.getByText('你贏了！').waitFor();
+    await result.getByText(/已離開，.*獲勝/).waitFor();
+    assert.equal(await ui.admin('v2/games/' + id + '/' + room.match.gameId + '/winner'),1);
+    await btn(result,'離開').click();
+    await btn(b,'建立房間').waitFor();
+    console.log('對手被移出後重新上線回到大廳，留下的玩家仍可申請獲勝');
 }
 try {
     await match();
-    await Promise.all([local(),computer()]);
+    await local();
+    await computer();
     assert.deepEqual(errors,[]);
 } catch (error) {
     for (const [i,ctx] of browser.contexts().entries()) {

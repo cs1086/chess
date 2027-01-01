@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { ref, runTransaction } from 'firebase/database';
 import { db } from '../../firebase/config';
-import { setMatchStatus } from '../../firebase/setMatchStatus';
-import { toFirebaseValue } from '../../utils/firebaseValue';
+import { commitBoardAction } from '../../firebase/board';
 import type { AnyBoardState } from './types';
 import { isBotId } from './types';
 import type { BoardModule } from './module';
-import { boardModuleOfKind } from '../registry';
-import { recordBoardResult } from './stats';
 import {
     ABANDON_MS, GRACE_MS, acceptOffer, cancelOffer, claimAbandon, deadlineOf, declineOffer, makeOffer, rematchReady, resign, sideOf, timeout, wantRematch
 } from './envelope';
@@ -37,43 +33,6 @@ const BACKUP_DELAY_MS = 3000;
 const BOT_BACKUP_MS = 9000;
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
-/**
- * 用 transaction 套用一個動作：一律套在資料庫裡最新的棋局上，已經不合法（連點兩下、
- * 對手剛好先動了）就放棄。棋局結束或重新開始時，房間狀態跟著改。
- */
-export async function commitBoardAction<S extends AnyBoardState>(
-    gameId: string,
-    roomId: string | undefined,
-    normalize: (raw: unknown) => S,
-    action: (s: S) => S | null
-): Promise<S | null> {
-    const run: { before?: S; after?: S } = {};
-    try {
-        const result = await runTransaction(ref(db, `games/${gameId}`), (current: unknown) => {
-            run.before = undefined;
-            run.after = undefined;
-            if (!current) return current; // 本機還沒有資料：SDK 會拿伺服器上的值重試
-            run.before = normalize(current);
-            run.after = action(run.before) ?? undefined;
-            if (!run.after) return; // 動作不合法：放棄
-            return toFirebaseValue(run.after);
-        }, { applyLocally: false });
-        const { before, after } = run;
-        if (!result.committed || !before || !after) return null;
-        if (roomId && before.status !== after.status) {
-            await setMatchStatus(roomId, gameId, after.status).catch(err => console.error('房間狀態同步失敗', err));
-        }
-        // 這個動作讓這一盤結束：記戰績（只有這個 transaction 會走到這裡，所以每盤只記一次）
-        if (before.status === 'playing' && after.status === 'ended' && boardModuleOfKind(after.kind)?.recordsStats) {
-            await recordBoardResult(after).catch(err => console.error('戰績寫入失敗', err));
-        }
-        return after;
-    } catch (err) {
-        console.error('棋局動作寫入失敗', err);
-        return null;
-    }
-}
 
 interface ControllerOptions<S extends AnyBoardState> {
     module: BoardModule<S>;
@@ -106,7 +65,7 @@ export function useBoardController<S extends AnyBoardState>({ module, state, gam
     const commit = useCallback(
         (action: (s: S) => S | null) => {
             if (!connected || !gameId || !userId) return Promise.resolve(null);
-            return commitBoardAction(gameId, roomId, module.normalize, s => {
+            return commitBoardAction(db, userId, gameId, roomId, module.normalize, s => {
                 const latest = presence.current;
                 if (!latest.connected || latest.userId !== userId || latest.gameId !== gameId || sideOf(s, userId) < 0) return null;
                 return action(s);
