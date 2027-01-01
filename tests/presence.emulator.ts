@@ -11,7 +11,7 @@ import { watchAuthConnection } from '../src/firebase/authConnection.ts';
 import { port } from './emulator.mjs';
 import { watchPlayer } from '../src/firebase/presenceSession.ts';
 import { accountId, denied, registerPlayer } from '../src/firebase/accounts.ts';
-import { waitFor } from './clients.ts';
+import { holdTransaction, waitFor } from './clients.ts';
 import type { UserProfile } from '../src/types';
 
 const { project, databaseURL, admin, reset } = presence;
@@ -236,17 +236,22 @@ for (const repair of [false, true]) {
     });
 }
 
+async function adminPair(t: TestContext, uid: string, id: string, device?: Awaited<ReturnType<typeof client>>) {
+    const first = device ?? await client(t, uid);
+    const second = await client(t, uid);
+    await registerPlayer(first.db, uid, id);
+    const old = listen(t, first.db, id, 'older', true);
+    await waitFor(() => old.profile?.sessionId === 'older', '舊分頁未上線');
+    const active = listen(t, second.db, id, 'active', true);
+    await waitFor(() => old.profile?.sessionId === 'active' && active.profile?.sessionId === 'active', '新分頁未接手');
+    return { first, second, old, active };
+}
+
 for (const sameBrowser of [true, false]) {
     test(sameBrowser ? '管理員從舊分頁登出，兩頁都離線' : '管理員從舊分頁登出，另一台裝置維持原工作階段', async t => {
         const uid = sameBrowser ? 'tabs' : 'devices';
         const id = sameBrowser ? '同瀏覽器' : '另一台';
-        const first = await client(t, uid);
-        const second = await client(t, uid);
-        await registerPlayer(first.db, uid, id);
-        const old = listen(t, first.db, id, 'older', true);
-        await waitFor(() => old.profile?.sessionId === 'older', '舊分頁未上線');
-        const active = listen(t, second.db, id, 'active', true);
-        await waitFor(() => old.profile?.sessionId === 'active' && active.profile?.sessionId === 'active', '新分頁未接手');
+        const { first, second, old, active } = await adminPair(t, uid, id);
         await signOut(first.auth);
         assert.equal(first.connection.closed, true);
         if (sameBrowser) {
@@ -265,3 +270,139 @@ for (const sameBrowser of [true, false]) {
         assert.equal(await admin('v2/users/' + id + '/sessionId'), 'active');
     });
 }
+
+test('管理員較晚登入的裝置斷線，舊裝置補登，重新連線後兩台都能繼續使用', async t => {
+    const id = '管理重連';
+    const { first, second, old, active } = await adminPair(t, 'rejoin', id);
+    goOffline(second.db);
+    await waitFor(() => old.profile?.sessionId === 'older' && !active.connected, '舊裝置未補登');
+    assert.equal(await online(id), true);
+    goOnline(second.db);
+    await waitFor(() => active.connected && old.profile?.sessionId === 'active', '新裝置未重新上線');
+    await admin('v2/users/' + id + '/wins', 1);
+    await waitFor(() => old.profile?.wins === 1 && active.profile?.wins === 1, '兩台未持續同步');
+    assert.ok(old.connected && active.connected && !old.kicked && !active.kicked);
+    await signOut(second.auth);
+    await waitFor(() => old.profile?.sessionId === 'older', '新裝置登出後未補登');
+    assert.equal(await online(id), true);
+    await signOut(first.auth);
+    await checkOffline(id);
+});
+
+test('三台管理員裝置中兩台同時補登，只寫入一次，勝出的裝置再離線仍能補登', async t => {
+    const id = '三台裝置', uid = 'triple', key = 'v2/users/' + id;
+    const { first, second, old, active } = await adminPair(t, uid, id);
+    const third = await client(t, uid);
+    const last = listen(t, third.db, id, 'third', true);
+    await waitFor(() => last.connected && old.profile?.sessionId === 'third' && active.profile?.sessionId === 'third',
+        '第三台未上線');
+    const observer = await client(t, uid);
+    const sessions: string[] = [];
+    t.after(onValue(ref(observer.db, key), snap => {
+        if (snap.val().isOnline) sessions.push(snap.val().sessionId);
+    }));
+    await waitFor(() => sessions[0] === 'third', '尚未收到伺服器狀態');
+    const attempts = Promise.all([holdTransaction(first.db, key), holdTransaction(second.db, key)]);
+    goOffline(third.db);
+    const [one, two] = await attempts;
+    assert.equal(await one.send(), 'ok');
+    assert.equal(await two.send(), 'datastale');
+    // 等第二台在同一條連線多讀一次未訂閱的資料，讓交易重試有機會抵達伺服器。
+    assert.equal(await accountId(second.db, uid), id);
+    assert.equal(await admin(key + '/sessionId'), 'older');
+    await waitFor(() => sessions.length >= 2 && active.profile?.sessionId === 'older', '第二台未跟隨補登結果');
+    assert.deepEqual(sessions, ['third', 'older']);
+    assert.ok(old.connected && active.connected && !old.kicked && !active.kicked);
+    goOffline(first.db);
+    await waitFor(() => sessions.length >= 3 && active.profile?.sessionId === 'active', '最後一台未補登');
+    assert.deepEqual(sessions, ['third', 'older', 'active']);
+    assert.ok(active.connected && !active.kicked);
+    goOffline(second.db);
+    await checkOffline(id);
+});
+
+test('管理員從新分頁登出，舊分頁立即同步登出，兩頁都不會再上線', async t => {
+    const id = '新頁登出';
+    const { first, second, old, active } = await adminPair(t, 'new-tab', id);
+    await signOut(second.auth);
+    await syncLogout(first.auth);
+    await checkOffline(id);
+    assert.ok(first.connection.closed && second.connection.closed);
+    assert.ok(!old.connected && !active.connected && !old.kicked && !active.kicked);
+});
+
+test('管理員從新分頁登出，舊分頁的補登已送達但尚未確認時同步登出', { timeout: 20000 }, async t => {
+    const uid = 'logout-repair', id = '補登中登出';
+    const slow = await delayedClient(t, uid);
+    const { first, second, old, active } = await adminPair(t, uid, id, slow);
+    slow.delayReplies();
+    await signOut(second.auth);
+    await waitFor(async () => {
+        const profile = await admin('v2/users/' + id);
+        return profile.isOnline && profile.sessionId === 'older';
+    }, '伺服器尚未收到補登');
+    assert.equal(old.profile?.sessionId, 'active', '舊分頁不應已收到補登確認');
+    await syncLogout(first.auth);
+    assert.ok(first.connection.closed && second.connection.closed);
+    await checkOffline(id);
+    assert.ok(!old.connected && !active.connected && !old.kicked && !active.kicked);
+});
+
+test('上線與補登交易各失敗一次，連線未中斷也會重試', async t => {
+    const uid = 'retry', id = '重試', key = 'v2/users/' + id;
+    const { db, auth } = await client(t, uid);
+    await registerPlayer(db, uid, id);
+    const first = holdTransaction(db, key);
+    const state = listen(t, db, id, 'retry');
+    (await first).reject();
+    await waitFor(() => state.connected, '未重試上線');
+    const repair = holdTransaction(db, key);
+    await admin(key + '/isOnline', false);
+    (await repair).reject();
+    await waitFor(async () => await online(id) === true, '未重試補登');
+    assert.ok(state.connected && !state.kicked);
+    assert.equal(await admin(key + '/sessionId'), 'retry');
+    await signOut(auth);
+    await checkOffline(id);
+});
+
+test('重連途中再次斷線，SDK 取消送出中的上線交易，下一次上線與斷線登記仍有效', async t => {
+    const uid = 'interrupted', id = '重連中斷';
+    const { db, auth } = await client(t, uid);
+    await registerPlayer(db, uid, id);
+    const state = listen(t, db, id, 'original');
+    await waitFor(() => state.connected, '尚未上線');
+    goOffline(db);
+    await waitFor(async () => await online(id) === false, '首次斷線未離線');
+    const pending = holdTransaction(db, 'v2/users/' + id);
+    goOnline(db);
+    const inFlight = await pending;
+    assert.deepEqual(inFlight.disconnect(), ['disconnect']);
+    assert.equal(state.connected, false);
+    goOnline(db);
+    await waitFor(async () => state.connected && await online(id) === true, '再次重連後未上線');
+    assert.ok(!state.kicked);
+    assert.equal(await admin('v2/users/' + id + '/sessionId'), 'original');
+    await signOut(auth);
+    await checkOffline(id);
+});
+
+test('一般玩家補登期間換裝置，舊交易重試時不能搶回工作階段', async t => {
+    const uid = 'switch-repair', id = '補登換裝置', key = 'v2/users/' + id;
+    const first = await client(t, uid), second = await client(t, uid);
+    await registerPlayer(first.db, uid, id);
+    const old = listen(t, first.db, id, 'old');
+    await waitFor(() => old.connected, '第一台未上線');
+    const pending = holdTransaction(first.db, key);
+    await admin(key + '/isOnline', false);
+    const repair = await pending;
+    const current = listen(t, second.db, id, 'new');
+    await waitFor(() => current.connected, '第二台未上線');
+    assert.equal(await repair.send(), 'datastale');
+    await waitFor(() => old.kicked, '舊分頁未被接手');
+    assert.ok(!old.connected && current.connected && !current.kicked);
+    assert.equal(await admin(key + '/sessionId'), 'new');
+    assert.equal(await online(id), true);
+    await signOut(second.auth);
+    await checkOffline(id);
+});

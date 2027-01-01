@@ -4,6 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { get, goOffline, goOnline, onValue, ref, serverTimestamp, set, update, type Database } from 'firebase/database';
 import { clients, waitFor } from './clients';
 import { registerPlayer, resetStats } from '../src/firebase/accounts';
+import { watchPlayer } from '../src/firebase/presenceSession';
+import { sweepRoom } from '../src/firebase/roomPresence';
 import { commitBoardAction, recordBoardResult } from '../src/firebase/board';
 import { watchLobby, watchRestricted, type LobbyData } from '../src/firebase/subscriptions';
 import { setMatchStatus } from '../src/firebase/setMatchStatus';
@@ -354,6 +356,49 @@ test('交棒前後的房主同時整理，批次中超額玩家已重連，下�
     const handed = await room(r.id);
     assert.equal(handed.hostId, '丙');
     assert.deepEqual(handed.members, newHost.members);
+});
+
+test('管理員關閉新分頁後，舊分頁補登，依舊資料不能接手房主或移除座位', async t => {
+    const host = 'mouse530', first = client('manager'), second = client('manager');
+    const errors: string[] = [];
+    const sessions = new Map<Database, string | undefined>();
+    function listen(db: Database, name: string) {
+        const session = watchPlayer(db, host, name, true, {
+            setUser(profile) { sessions.set(db, profile.sessionId); },
+            setConnected() {}, setServerOffset() {},
+            setLoginError(error) { if (error) errors.push(error); },
+            onKicked() { errors.push('被接手'); },
+        });
+        t.after(() => { session.close(); goOffline(db); });
+        return session;
+    }
+    const old = listen(first, 'first');
+    await waitFor(() => sessions.get(first) === 'first', '房主未上線');
+    const id = await createRoom(first, host, 'gomoku', '');
+    await joinRoom(b, await room(id), '乙');
+    await admin('v2/rooms/' + id + '/createdAt', Date.now() - 90000);
+    const r = await room(id);
+    const recent = listen(second, 'second');
+    await waitFor(() => sessions.get(first) === 'second' && sessions.get(second) === 'second', '新分頁未上線');
+    recent.close();
+    goOffline(second);
+    await waitFor(() => sessions.get(first) === 'first', '舊分頁未補登');
+    const users = await read('users'), now = Date.now();
+    assert.ok(users[host].isOnline && users[host].sessionId === 'first');
+    users[host] = { ...users[host], isOnline: false, lastOnline: now - 75000 };
+    // 分開試交棒與移除，避免同一筆寫入只有其中一處被拒絕也能通過。
+    assert.deepEqual(sweepRoom(r, users, now, '丁'), { ['members/' + id + '/' + host]: null });
+    await cleanRoom(d, r, users, now, '丁');
+    users[host].lastOnline = now - 25000;
+    assert.deepEqual(sweepRoom(r, users, now, '乙'), { ['rooms/' + id + '/hostId']: '乙' });
+    await cleanRoom(b, r, users, now, '乙');
+    const kept = await room(id);
+    assert.equal(kept.hostId, host);
+    assert.deepEqual(kept.members, r.members);
+    assert.deepEqual(errors, []);
+    old.close();
+    goOffline(first);
+    await waitFor(async () => await read('users/' + host + '/isOnline') === false, '最後一頁關閉後未離線');
 });
 
 test('交棒、離線接手、多個瀏覽器整理、只剩觀戰者與最後離房', async () => {

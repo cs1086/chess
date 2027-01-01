@@ -10,7 +10,7 @@ interface PresenceCallbacks {
 }
 
 /**
- * 登入可以接手 ID，網路恢復時則只能續用自己的工作階段。
+ * 一般玩家登入可以接手 ID，重連時只能續用自己的工作階段。管理員可同時上線。
  * 先等伺服器接受斷線登記才上線，避免短暫連線後永遠顯示在線上。
  */
 export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin: boolean, callbacks: PresenceCallbacks) {
@@ -20,7 +20,7 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
     let disposed = false;
     let generation = 0;
     let claimed = false;
-    let online = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let stopProfile: (() => void) | undefined;
     const active = () => !disposed && !kicked;
     const timeout = setTimeout(() => {
@@ -31,9 +31,6 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         console.error('連線失敗', error);
         setLoginError('無法讀寫玩家資料，請確認連線和資料庫權限後重試');
         setConnected(false);
-    };
-    const failClaim = (version: number) => (error: unknown) => {
-        if (version === generation) fail(error);
     };
     const kick = async () => {
         if (!active()) return;
@@ -47,56 +44,107 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         if (!disposed) onKicked();
     };
 
-    const claim = async (version: number) => {
+    const connect = (version: number) => {
         // StrictMode 或網路在登入期間切換時，忽略過期的回呼。
         const valid = () => active() && generation === version;
-        const result = await runTransaction(userRef, (profile: UserProfile | null) => {
+        let failures = 0;
+        let connected = false;
+        const retry = (work: () => void, error: unknown) => {
+            if (!valid()) return;
+            // 交易失敗時連線可能仍在，不一定會再收到 connected 或新的玩家資料。
+            if (++failures === 2) {
+                connected = false;
+                fail(error);
+            }
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(() => { if (valid()) work(); }, Math.min(500 * 2 ** (failures - 1), 5000));
+        };
+        const publish = (profile: UserProfile) => {
+            clearTimeout(timeout);
+            clearTimeout(retryTimer);
+            failures = 0;
+            setUser({ ...profile, id, name: id });
+            if (!connected) {
+                connected = true;
+                setConnected(true);
+                setLoginError(null);
+            }
+        };
+        const taken = (p: UserProfile) => !isAdmin && p.sessionId && p.sessionId !== sessionId;
+        const claim = (offline?: UserProfile) => runTransaction(userRef, (profile: UserProfile | null) => {
             if (!valid()) return;
             // 本機快取可能尚未載入。用空值讓交易重新核對，絕不建立玩家。
             if (!profile) return null;
-            if (claimed && !isAdmin && profile.sessionId && profile.sessionId !== sessionId) return;
+            if (claimed && taken(profile)) return;
+            // 多台管理員裝置會看見同一筆離線。只有第一個補登者能改寫這筆紀錄。
+            if (offline && (profile.isOnline || profile.sessionId !== offline.sessionId ||
+                profile.lastOnline !== offline.lastOnline)) return;
             return { ...profile, lastOnline: serverTimestamp(), isOnline: true, sessionId };
         }, { applyLocally: false });
-        if (!valid()) return;
-        if (!result.committed) { void kick(); return; }
-        claimed = true;
-        online = true;
-        clearTimeout(timeout);
-        setConnected(true);
-        setLoginError(null);
 
-        // 重新整理時，舊分頁的離線紀錄可能較晚才送到。只修復自己的狀態。
-        stopProfile ??= onValue(userRef, snapshot => {
-            if (!active() || !online) return;
-            const profile = snapshot.val() as UserProfile | null;
-            if (!isAdmin && profile?.sessionId && profile.sessionId !== sessionId) { void kick(); return; }
-            if (!profile?.isOnline) {
-                if (!isAdmin || !profile?.sessionId || profile.sessionId === sessionId) {
-                    const current = generation;
-                    void claim(current).catch(failClaim(current));
-                }
-                return;
+        let latest: UserProfile | null = null;
+        let repairing = false;
+        const repair = async () => {
+            if (!valid() || repairing || !latest || latest.isOnline) return;
+            const offline = latest;
+            repairing = true;
+            try {
+                // 其他分頁先補登時交易會中止。接手與否一律由訂閱的最新資料判斷。
+                await claim(offline);
+            } catch (error) {
+                if (latest === offline) retry(repair, error);
+            } finally {
+                repairing = false;
+                // 補登尚未確認，下一台裝置也可能已斷線。
+                if (latest !== offline) void repair();
             }
-            setUser({ ...profile, id, name: id });
-        }, fail);
-        // 重連時伺服器已送出最新資料，原訂閱不一定會再觸發一次。
-        const latest = result.snapshot.val() as UserProfile;
-        if (active()) setUser({ ...latest, id, name: id });
+        };
+        const watch = () => {
+            stopProfile = onValue(userRef, snapshot => {
+                if (!valid()) return;
+                latest = snapshot.val();
+                if (!latest) {
+                    connected = false;
+                    fail(new Error('找不到玩家資料'));
+                    return;
+                }
+                if (taken(latest)) { void kick(); return; }
+                if (latest.isOnline) publish(latest);
+                else void repair();
+            }, error => {
+                latest = null;
+                retry(watch, error);
+            });
+        };
+        const start = async () => {
+            try {
+                await onDisconnect(userRef).update({ isOnline: false, lastOnline: serverTimestamp() });
+                if (!valid()) return;
+                const result = await claim();
+                if (!valid()) return;
+                if (!result.committed) { void kick(); return; }
+                claimed = true;
+                publish(result.snapshot.val());
+                // 每次重連都重新取第一份資料，補上交易確認前已送達的離線或接手。
+                if (valid()) watch();
+            } catch (error) {
+                retry(start, error);
+            }
+        };
+        void start();
     };
 
     const stopConnection = onValue(ref(db, '.info/connected'), snapshot => {
         if (!active()) return;
         const version = ++generation;
-        online = false;
+        clearTimeout(retryTimer);
+        stopProfile?.();
+        stopProfile = undefined;
         if (snapshot.val() !== true) {
             if (claimed) setConnected(false);
             return;
         }
-        void onDisconnect(userRef).update({ isOnline: false, lastOnline: serverTimestamp() })
-            .then(() => {
-                if (active() && version === generation) return claim(version);
-            })
-            .catch(failClaim(version));
+        connect(version);
     }, fail);
     const stopOffset = onValue(ref(db, '.info/serverTimeOffset'), snapshot => {
         setServerOffset(Number(snapshot.val()) || 0);
@@ -105,6 +153,7 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
         close() {
             disposed = true;
             clearTimeout(timeout);
+            clearTimeout(retryTimer);
             stopProfile?.();
             stopConnection();
             stopOffset();
