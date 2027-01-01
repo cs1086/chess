@@ -1,5 +1,15 @@
-import { onDisconnect, onValue, ref, runTransaction, serverTimestamp, type Database } from 'firebase/database';
+import { onDisconnect, onValue, ref, runTransaction, serverTimestamp, update, type Database, type TransactionResult } from 'firebase/database';
 import type { UserProfile } from '../types';
+
+const claimsByDb = new WeakMap<Database, Set<Promise<TransactionResult>>>();
+
+// 上線交易送出中，同一條連線一次改同一位玩家的多個欄位，SDK 可能讓交易永遠沒有結果。
+export async function updateStats(db: Database, path: string, patch: Record<string, unknown>) {
+    const claims = claimsByDb.get(db);
+    // 補登結束時可能立刻開始下一筆。最後一次確認和送出之間不能再 await。
+    while (claims?.size) await Promise.allSettled(claims);
+    return update(ref(db, path), patch);
+}
 
 interface PresenceCallbacks {
     setConnected: (connected: boolean) => void;
@@ -17,6 +27,8 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
     const { setConnected, setLoginError, setServerOffset, setUser, onKicked } = callbacks;
     let kicked = false;
     const userRef = ref(db, `v2/users/${id}`);
+    const claims = claimsByDb.get(db) ?? new Set<Promise<TransactionResult>>();
+    claimsByDb.set(db, claims);
     let disposed = false;
     let generation = 0;
     let claimed = false;
@@ -71,16 +83,21 @@ export function watchPlayer(db: Database, id: string, sessionId: string, isAdmin
             }
         };
         const taken = (p: UserProfile) => !isAdmin && p.sessionId && p.sessionId !== sessionId;
-        const claim = (offline?: UserProfile) => runTransaction(userRef, (profile: UserProfile | null) => {
-            if (!valid()) return;
-            // 本機快取可能尚未載入。用空值讓交易重新核對，絕不建立玩家。
-            if (!profile) return null;
-            if (claimed && taken(profile)) return;
-            // 多台管理員裝置會看見同一筆離線。只有第一個補登者能改寫這筆紀錄。
-            if (offline && (profile.isOnline || profile.sessionId !== offline.sessionId ||
-                profile.lastOnline !== offline.lastOnline)) return;
-            return { ...profile, lastOnline: serverTimestamp(), isOnline: true, sessionId };
-        }, { applyLocally: false });
+        const claim = async (offline?: UserProfile) => {
+            const transaction = runTransaction(userRef, (profile: UserProfile | null) => {
+                if (!valid()) return;
+                // 本機快取可能尚未載入。用空值讓交易重新核對，絕不建立玩家。
+                if (!profile) return null;
+                if (claimed && taken(profile)) return;
+                // 多台管理員裝置會看見同一筆離線。只有第一個補登者能改寫這筆紀錄。
+                if (offline && (profile.isOnline || profile.sessionId !== offline.sessionId ||
+                    profile.lastOnline !== offline.lastOnline)) return;
+                return { ...profile, lastOnline: serverTimestamp(), isOnline: true, sessionId };
+            }, { applyLocally: false });
+            claims.add(transaction);
+            try { return await transaction; }
+            finally { claims.delete(transaction); }
+        };
 
         let latest: UserProfile | null = null;
         let repairing = false;

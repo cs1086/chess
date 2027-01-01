@@ -1,4 +1,4 @@
-import { get, ref, update, type Database } from 'firebase/database';
+import { get, ref, type Database } from 'firebase/database';
 import type { AnyBoardState } from '../games/common/types';
 import { alreadyScored, scorePatch } from '../games/common/stats';
 import type { Room } from '../types';
@@ -6,6 +6,7 @@ import { boardModuleFor, boardModuleOfKind } from '../games/registry';
 import { toFirebaseValue } from '../utils/firebaseValue';
 import { transactGame } from './gameSync';
 import { denied } from './accounts';
+import { updateStats } from './presenceSession.ts';
 import { setMatchStatus } from './setMatchStatus';
 
 // 畫面先收到終局快照時，離開和換盤要等同一份計分請求完成。
@@ -25,7 +26,7 @@ export async function recordBoardResult(db: Database, gameId: string, me: string
     if (existing) return existing;
     const save = async () => {
         if (await recorded(db, me, gameId)) return;
-        try { await update(ref(db, 'v2'), patch); }
+        try { await updateStats(db, 'v2', patch); }
         catch (error) {
             // 對方已補寫時，自己的 last 也會一起變更。
             if (!denied(error) || !await recorded(db, me, gameId)) throw error;

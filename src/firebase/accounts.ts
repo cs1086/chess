@@ -1,4 +1,5 @@
 import { get, ref, serverTimestamp, update, type Database } from 'firebase/database';
+import { updateStats } from './presenceSession.ts';
 
 export const zeroStats = { wins: 0, losses: 0, surrenders: 0, runaways: 0, rejections: 0 };
 
@@ -31,5 +32,5 @@ export async function registerPlayer(db: Database, uid: string, id: string) {
 
 export function resetStats(db: Database, ids: string[]) {
     const patch = Object.fromEntries(ids.flatMap(id => Object.keys(zeroStats).map(key => [id + '/' + key, 0])));
-    return update(ref(db, 'v2/users'), patch);
+    return updateStats(db, 'v2/users', patch);
 }

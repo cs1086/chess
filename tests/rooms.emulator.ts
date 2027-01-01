@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, before, beforeEach, test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { get, goOffline, goOnline, onValue, ref, serverTimestamp, set, update, type Database } from 'firebase/database';
-import { clients, waitFor } from './clients';
+import { clients, holdTransaction, waitFor } from './clients';
 import { registerPlayer, resetStats } from '../src/firebase/accounts';
 import { watchPlayer } from '../src/firebase/presenceSession';
 import { sweepRoom } from '../src/firebase/roomPresence';
@@ -576,6 +576,97 @@ async function verifyScore(gameId: string, reason: string) {
     assert.equal(loser.losses, 1);
     assert.equal(loser.surrenders, Number(reason === 'resign'));
     assert.equal(loser.runaways, Number(reason === 'abandon'));
+}
+
+async function writeDuringRepair(t: TestContext, resetting = false) {
+    const game = (await playing()).activeGameId!;
+    const ended = finish(initial(), 0, 'five', 1000);
+    await set(path(b, 'games/' + game), toFirebaseValue(ended));
+    const uid = resetting ? 'manager' : 'a', id = resetting ? 'mouse530' : '甲';
+    const db = client(uid), key = 'users/' + id;
+    if (resetting) {
+        await recordBoardResult(b, game, '乙', ended);
+        await verifyScore(game, 'five');
+        await admin('v2/' + key + '/wins', 3);
+    }
+    let connected = false;
+    const errors: string[] = [];
+    const session = watchPlayer(db, id, 'stats', resetting, {
+        setUser() {}, setServerOffset() {},
+        setConnected(value) { connected = value; },
+        setLoginError(error) { if (error) errors.push(error); },
+        onKicked() { errors.push('被接手'); },
+    });
+    t.after(async () => {
+        session.close();
+        goOffline(db);
+        await waitFor(async () => await read(key + '/isOnline') === false, '收尾時仍在線上');
+        assert.deepEqual(errors, []);
+    });
+    await waitFor(() => connected, '尚未上線');
+    const users = await read('users');
+    const held = holdTransaction(db, 'v2/' + key);
+    await admin('v2/' + key + '/isOnline', false);
+    const repair = await held;
+    const write = resetting ? resetStats(db, Object.keys(users)) : recordBoardResult(db, game, id, ended);
+    // 同一條連線再讀一個未訂閱的路徑，讓計分先讀完 last，走到寫入前的等待。
+    assert.equal((await get(path(db, 'accounts/' + uid))).val(), id);
+    const restored = (message: string) => waitFor(async () =>
+        connected && await read(key + '/isOnline') === true, message);
+    return { db, key, users, id, game, ended, repair, write, restored };
+}
+
+for (const resetting of [false, true]) {
+    const action = resetting ? '重置戰績' : '計分';
+    test('補登送出中同一條連線' + action + '，另一筆離線抵達後仍能補登', { timeout: 20000 }, async t => {
+        const { key, users, id, game, repair, write, restored } = await writeDuringRepair(t, resetting);
+        // 改變離線時間，讓原交易重試時中止，接著要按新的離線紀錄再次補登。
+        await admin('v2/' + key + '/lastOnline', users[id].lastOnline + 1);
+        const status = await repair.send();
+        await restored(action + '後沒有恢復在線');
+        assert.equal(status, 'datastale');
+        await write;
+        await admin('v2/' + key + '/isOnline', false);
+        await restored(action + '後再次離線，沒有恢復在線');
+        assert.equal(await read(key + '/sessionId'), 'stats');
+        if (resetting) {
+            const after = await read('users');
+            for (const player of Object.keys(users)) {
+                for (const field of ['wins', 'losses', 'surrenders', 'runaways', 'rejections']) {
+                    assert.equal(after[player][field], 0);
+                }
+                assert.deepEqual(after[player].last, users[player].last);
+            }
+        } else await verifyScore(game, 'five');
+    });
+}
+
+test('等候第二筆補登期間對方先計分，原請求完成且雙方只記一次', { timeout: 20000 }, async t => {
+    const { db, key, users, id, game, ended, repair, write, restored } = await writeDuringRepair(t);
+    await admin('v2/' + key + '/lastOnline', users[id].lastOnline + 1);
+    const held = holdTransaction(db, 'v2/' + key);
+    assert.equal(await repair.send(), 'datastale');
+    const next = await held;
+    await get(path(db, 'accounts/a'));
+    assert.equal(await read('results/' + game), null, '只等了第一筆補登就計分');
+    await recordBoardResult(b, game, '乙', ended);
+    await next.send();
+    await write;
+    await restored('對方計分後沒有恢復在線');
+    await verifyScore(game, 'five');
+});
+
+for (const disconnect of [false, true]) {
+    test('補登交易' + (disconnect ? '因斷線取消' : '被拒絕') + '後仍會送出等候中的計分', { timeout: 20000 }, async t => {
+        const { db, game, repair, write, restored } = await writeDuringRepair(t);
+        if (disconnect) {
+            assert.deepEqual(repair.disconnect(), ['disconnect']);
+            goOnline(db);
+        } else repair.reject();
+        await write;
+        await restored('補登失敗後沒有恢復在線');
+        await verifyScore(game, 'five');
+    });
 }
 
 for (const game of Object.keys(BOARD_KIND_OF) as GameType[]) {
